@@ -98,6 +98,7 @@ async function applyPresence(db, run, changes, now) {
   }
 }
 
+const RETRIES = 2; // extra tries for a failed search, at the end of the run
 async function processItem(db, deps, run, item, settings, boards) {
   const key = `${item.profileId}|${item.source}`;
   const ps = run.perSource[key];
@@ -112,10 +113,20 @@ async function processItem(db, deps, run, item, settings, boards) {
   const res = await source.run(item, deps.http, ctx);
   res.listings ||= [];
   if (res.failure) {
+    // the streak counts different searches, so one bad search retried isn't taken for a block
+    const base = item.id.replace(/\|again\d$/, "");
+    if (base !== ps.lastBad) ps.streak = (ps.streak || 0) + 1;
+    ps.lastBad = base;
+    // a one-off hiccup: put the search at the back of the queue and only report it if it keeps failing
+    if (!extra && (item.tries || 0) < RETRIES && ps.streak < 3 && item.source !== "boards") {
+      const tries = (item.tries || 0) + 1;
+      await db.enqueue(run.id, [{ ...item, id: `${base}|again${tries}`, tries }]);
+      ps.retried = (ps.retried || 0) + (tries === 1);
+      return;
+    }
     if (!ps.failures.includes(res.failure)) ps.failures.push(res.failure);
-    ps.streak = (ps.streak || 0) + 1;
     if (ps.streak >= 3 && item.source !== "boards") { ps.stopped = true; ps.failures.push(`${item.source}: stopped after 3 errors in a row for ${profile.name}; will retry next run`); }
-  } else ps.streak = 0;
+  } else { ps.streak = 0; ps.lastBad = null; }
   if (res.next?.length) { await db.enqueue(run.id, res.next.map((n) => ({ ...n, runId: run.id }))); ps.queued += res.next.length; }
   ps.listings += res.listings.length;
   if (rememberLogos(deps._logos, res.listings)) await db.setMeta("logos", deps._logos);

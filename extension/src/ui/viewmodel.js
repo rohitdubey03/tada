@@ -90,6 +90,14 @@ export function sortJobs(list, key = "score", resumeSkills = []) {
 // What a run actually did: how many searches each source made, why a source made none,
 // how far back it looked, and whether it was a quiet run (nothing new in a short window).
 const REMOTE_ONLY = new Set(["remotive", "himalayas", "remoteok", "jobicy", "weworkremotely", "workingnomads"]);
+// a run's problem in plain words
+export function plainFailure(f) {
+  const where = f.match(/ on '(.+) @ (.+)'$/), what = where ? `the search for “${where[1]}” in ${where[2]}` : "one search";
+  if (/^linkedin: 429/.test(f)) return `LinkedIn was too busy to answer ${what}. The next run covers it.`;
+  if (/^linkedin: page format/.test(f)) return `LinkedIn sent an unreadable page for ${what}. The next run covers it.`;
+  return f;
+}
+
 export function explainRun(run) {
   const rows = Object.values(run.perSource || {}).map((p) => {
     const prof = run.profiles?.[p.profileId];

@@ -92,5 +92,5 @@ In Testing mode Google expires the sign-in every 7 days. If sync stops with a si
 ## If something goes wrong
 
 - **No roles after a run**: open the dashboard's **Runs** tab. Each source shows how many listings it saw and any errors. If everything was filtered out, lower the min score or tick "show flagged".
-- **"LinkedIn: 429" or "page format not recognised"**: LinkedIn is rate-limiting your network or changed its page. It recovers on its own; raise the delay to 5 seconds if it repeats.
+- **"LinkedIn was too busy" or "sent an unreadable page"**: LinkedIn refuses a request now and then. tada tries each one again, up to three times, and the next run covers whatever is left. If you see many of these in every run, raise the LinkedIn delay to 5 seconds in Settings.
 - **Runs not happening on schedule**: Chrome has to be running. On Windows, Chrome → Settings → System → "Continue running background apps when Google Chrome is closed" keeps it going after you close the window.

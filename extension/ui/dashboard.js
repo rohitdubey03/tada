@@ -1,5 +1,5 @@
 import { db, h, icon, send, ago, toast, seg, hscroll, toggle, themeButton, link, STATUS_TONE, scoreTone, MODE_LABEL, SPONS_LABEL, SOURCE_LABEL } from "./common.js";
-import { countriesOf, filterJobs, savedView, SAVED_VIEWS, toCsv, exportRows, fitFor, sortJobs, SORTS, explainRun } from "../src/ui/viewmodel.js";
+import { countriesOf, filterJobs, savedView, SAVED_VIEWS, toCsv, exportRows, fitFor, sortJobs, SORTS, explainRun, plainFailure } from "../src/ui/viewmodel.js";
 import { extractSkills } from "../src/core/skills.js";
 import { followUpDue, isWatched } from "../src/core/personal.js";
 import { rescorePersonal } from "../src/run/rescore.js";
@@ -299,7 +299,7 @@ async function runsView() {
       ...e.rows.map((p) => h("div.console-row.sub", h("span.grow.trunc", `${SOURCE_LABEL[p.source]}${profiles.length > 1 ? ` · ${p.profileName}` : ""}`),
         h("span.muted" + (p.note.startsWith("skipped") ? ".warn" : ""), { style: "font-size:12px" }, p.note),
         h("span.mono", `${p.listings} seen`), h("span.mono", `${p.newJobs} new`), p.failures.length ? h("span.chip.amber", `${p.failures.length} problem${p.failures.length > 1 ? "s" : ""}`) : h("span.chip.mint", "ok"))),
-      ...(r.summary?.failures || []).map((f) => h("div.console-row", h("span.sub.warn", f))));
+      ...(r.summary?.failures || []).map((f) => h("div.console-row", h("span.sub.warn", { title: f }, plainFailure(f)))));
   }));
 }
 

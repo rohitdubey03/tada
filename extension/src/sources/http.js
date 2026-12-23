@@ -1,4 +1,6 @@
-// fetch wrapper: per-host pacing, no cookies, 429 -> wait 15 s and retry once.
+// fetch wrapper: per-host pacing, no cookies, 429 -> wait 5 s and retry, then 15 s and retry.
+// LinkedIn refuses the odd request at random and answers the same one seconds later.
+const WAITS = [5000, 15000];
 export class RateLimited extends Error {}
 
 export function createHttp({ fetchImpl = globalThis.fetch?.bind(globalThis), now = () => Date.now(),
@@ -14,7 +16,7 @@ export function createHttp({ fetchImpl = globalThis.fetch?.bind(globalThis), now
   }
   async function request(method, url, body) {
     const host = new URL(url).hostname;
-    for (let attempt = 0; attempt < 2; attempt++) {
+    for (let attempt = 0; attempt <= WAITS.length; attempt++) {
       await pace(host);
       const opts = { method, credentials: "omit", headers: { Accept: "application/json, text/html;q=0.9" } };
       if (body !== undefined) { opts.body = JSON.stringify(body); opts.headers["Content-Type"] = "application/json"; }
@@ -23,7 +25,7 @@ export function createHttp({ fetchImpl = globalThis.fetch?.bind(globalThis), now
         const text = await r.text();
         return { status: r.status, text, json: () => JSON.parse(text) };
       }
-      if (attempt === 0) await sleep(15000);
+      if (attempt < WAITS.length) await sleep(WAITS[attempt]);
     }
     throw new RateLimited(`429 from ${host}`);
   }

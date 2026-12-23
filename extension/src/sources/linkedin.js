@@ -18,6 +18,9 @@ export function linkedinParams(location) {
 
 const g = (s, re) => { const m = s.match(re); return m ? stripHtml(m[1]).replace(/\s+/g, " ").trim() : ""; };
 
+// how far back to search, in seconds: since the last run, plus 3 hours for roles that show up late
+export const linkedinWindow = (since, now) => Math.round(Math.max(4 * 3600, (now - since) / 1000 + 3 * 3600));
+
 export function parseCards(html) {
   return html.split("<li>").slice(1).map((part) => {
     const id = g(part, /jobPosting:(\d+)/);
@@ -58,8 +61,8 @@ export const linkedin = {
   },
   async run(it, http, ctx) {
     if (it.kind === "check") return { listings: [], next: [], check: await checkPosting(it.params.sourceId, http) };
-    return safeRun("linkedin", async () => {
-      const seconds = Math.max(86400, Math.round((ctx.now - ctx.since) / 1000));
+    const res = await safeRun("linkedin", async () => {
+      const seconds = linkedinWindow(ctx.since, ctx.now);
       const q = new URLSearchParams({ keywords: it.params.kw, ...linkedinParams(it.params.loc), f_TPR: `r${seconds}`, start: String(it.params.page * 10) });
       const r = await http.get(SEARCH + q);
       const where = `'${it.params.kw} @ ${it.params.loc}'`;
@@ -71,6 +74,8 @@ export const linkedin = {
       const next = listings.length >= 10 && it.params.page < MAX_PAGE ? [item({ id: it.profileId }, it.params.kw, it.params.loc, it.params.page + 1)] : [];
       return { listings, next };
     });
+    if (res.failure && !res.failure.includes(" on '")) res.failure += ` on '${it.params.kw} @ ${it.params.loc}'`;
+    return res;
   },
   async describe(listing, http) {
     try {
