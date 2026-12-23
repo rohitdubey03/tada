@@ -1,5 +1,5 @@
 import { db, h, icon, send, ago, toast, seg, hscroll, toggle, themeButton, link, STATUS_TONE, scoreTone, MODE_LABEL, SPONS_LABEL, SOURCE_LABEL } from "./common.js";
-import { filterJobs, savedView, SAVED_VIEWS, toCsv, exportRows, fitFor, sortJobs, SORTS, explainRun } from "../src/ui/viewmodel.js";
+import { countriesOf, filterJobs, savedView, SAVED_VIEWS, toCsv, exportRows, fitFor, sortJobs, SORTS, explainRun } from "../src/ui/viewmodel.js";
 import { extractSkills } from "../src/core/skills.js";
 import { followUpDue, isWatched } from "../src/core/personal.js";
 import { rescorePersonal } from "../src/run/rescore.js";
@@ -243,13 +243,15 @@ function filters() {
   const f = state.filters;
   const upd = (k) => (e) => { f[k] = e.target.value || undefined; state.view = null; render(); };
   const opt = (v, t, cur) => h("option", { value: v, selected: cur === v }, t);
+  const places = countriesOf(filterJobs(jobs, { ...f, country: undefined, text: "", lastVisit, resumeSkills, followUpDays: fuDays(), now: Date.now(), watchlist: settings.watchlist || [] }));
+  if (f.country && !places.some(([c]) => c === f.country)) places.push([f.country, 0]);
   return h("div.toolbar",
     h("label.search", icon("search"), h("input.input", { placeholder: "Search title, company, notes", value: f.text || "", oninput: (e) => { f.text = e.target.value; renderList(); } })),
     profiles.length > 1 ? h("select.input.sm", { onchange: upd("profile") }, opt("", "All profiles", f.profile || ""), ...profiles.map((p) => opt(p.id, p.name, f.profile))) : "",
     h("select.input.sm", { onchange: upd("status") }, opt("", "Any status", f.status || ""), ...STATUSES.map((s) => opt(s, s[0].toUpperCase() + s.slice(1), f.status))),
+    h("select.input.sm", { "aria-label": "Country", onchange: upd("country") }, opt("", "Any country", f.country || ""), ...places.map(([c, n]) => opt(c, `${c === "none" ? "Other or not stated" : c} (${n})`, f.country))),
     h("select.input.sm", { onchange: upd("workMode") }, opt("", "Any work mode", f.workMode || ""), ...Object.entries(MODE_LABEL).map(([k, v]) => opt(k, v, f.workMode))),
     h("select.input.sm", { onchange: upd("sponsorship") }, opt("", "Any sponsorship", f.sponsorship || ""), ...Object.entries(SPONS_LABEL).map(([k, v]) => opt(k, v.replace("Sponsorship ", ""), f.sponsorship))),
-    f.country ? h("button.ghost", { title: "Show every country", onclick: () => { f.country = undefined; render(); } }, f.country, icon("x", 12)) : "",
     resumeSkills.length ? h("input.input.sm", { type: "number", placeholder: "Min fit %", style: "width:6.5rem", value: f.minFit ?? "", onchange: upd("minFit") }) : "",
     h("input.input.sm", { type: "number", placeholder: "Min score", style: "width:6.5rem", value: f.minScore ?? "", onchange: upd("minScore") }),
     h("label.row.sub", { style: "cursor:pointer" }, toggle(!!f.showFlagged, (v) => { f.showFlagged = v; state.view = null; render(); }, "Show flagged"), "Flagged"));

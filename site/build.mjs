@@ -14,7 +14,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 export function write(files, dir) {
   rmSync(dir, { recursive: true, force: true });
   for (const [p, body] of Object.entries(files)) { mkdirSync(dirname(join(dir, p)), { recursive: true }); writeFileSync(join(dir, p), body); }
-  copyFileSync(join(here, "style.css"), join(dir, "style.css"));
+  for (const f of ["style.css", "filter.js"]) copyFileSync(join(here, f), join(dir, f));
   copyFileSync(join(here, "../extension/fonts/geist-variable.woff2"), join(dir, "geist-variable.woff2"));
 }
 

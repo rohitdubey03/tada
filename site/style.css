@@ -17,3 +17,8 @@ li span, li small { display: block; color: var(--muted); font-size: 14px; } li s
 .tile b { display: block; font-weight: 560; } .tile span { color: var(--muted); font-size: 14px; }
 footer { color: var(--muted); font-size: 13px; margin-top: 2rem; } .sample { margin: 0; padding: .625rem 1.25rem; background: #f6c453; color: #211804; text-align: center; font-size: 14px; font-weight: 500; }
 a:focus-visible { outline: 2px solid #f6c453; outline-offset: 2px; border-radius: 8px; }
+[hidden] { display: none !important; }
+.filters { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 .75rem; } .filters input, .filters select, .filters button { font: inherit; font-size: 14px; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 999px; height: 2.5rem; padding: 0 .875rem; max-width: 100%; }
+.filters input { flex: 1 1 100%; } .filters select { flex: 1 1 7.75rem; min-width: 0; } .filters select { padding: 0 .625rem; } .filters button { cursor: pointer; } .filters :focus-visible { outline: 2px solid #f6c453; outline-offset: 2px; }
+.count { color: var(--muted); font-size: 14px; margin: 0 0 .75rem; }
+@media (max-width: 520px) { .filters input, .filters select { font-size: 16px; } .filters select { flex-basis: calc(50% - .25rem); } }

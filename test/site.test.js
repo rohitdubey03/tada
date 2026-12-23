@@ -34,6 +34,13 @@ test("pages: escaped, thin ones not indexed, sitemap only lists indexed ones", (
   assert.ok(buildPages(roles, { now, base: "https://h.io/", sample: true })["index.html"].includes("Sample data"));
 });
 
+test("home page lists every role with what the filters need", () => {
+  const h = buildPages(visaRoles([L({}), L({ company: "Wise", description: "" })], idx, now), { now })["index.html"];
+  assert.match(h, /data-country="united-kingdom" data-type="data-scientist" data-sponsor="yes" data-pay="yes"/);
+  assert.match(h, /data-sponsor="check" data-pay="no"/);
+  assert.ok(!h.includes('value="germany"'), "only offers choices that exist");
+});
+
 test("a broken register or mostly dead boards stops the build", async () => {
   const { http } = fakeHttp([["gov.uk", [[500, ""]]]]);
   await assert.rejects(collect(http, [], () => {}));

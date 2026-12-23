@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { filterJobs, savedView, toCsv, SAVED_VIEWS } from "../extension/src/ui/viewmodel.js";
+import { countriesOf, filterJobs, savedView, toCsv, SAVED_VIEWS } from "../extension/src/ui/viewmodel.js";
 
 const J = (o) => ({ key: o.title, title: "T", company: "C", location: "L", score: 5, status: "new", profileIds: ["p1"], hardFail: [],
   analysis: { workMode: "unclear", sponsorship: "not_mentioned" }, firstSeen: "2026-12-20T00:00:00Z", listingIds: ["linkedin:1"], notes: "", ...o });
@@ -45,4 +45,10 @@ test("posted today view", () => {
   const now = Date.parse("2026-12-22T10:00:00Z");
   const list = [J({ title: "A", postedDate: "2026-12-22" }), J({ title: "B", postedDate: "2026-12-21" }), J({ title: "C", postedDate: "2026-12-19" }), J({ title: "D", postedDate: "", firstSeen: "2026-12-22T02:00:00Z" })];
   assert.deepEqual(filterJobs(list, { ...savedView("Posted today"), now }).map((j) => j.title).sort(), ["A", "B", "D"]);
+});
+
+test("country filter: counts, most first, unknown last", () => {
+  const l = [J({ location: "Remote" }), J({ location: "Berlin" }), J({ location: "London, UK" }), J({ location: "Munich, Germany" })];
+  assert.deepEqual(countriesOf(l), [["Germany", 2], ["United Kingdom", 1], ["none", 1]]);
+  assert.equal(filterJobs(l, { country: "Germany" }).length, 2); assert.equal(filterJobs(l, { country: "none" }).length, 1);
 });
