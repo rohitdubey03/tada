@@ -1,0 +1,16 @@
+# Run by hand: lists which built-in career boards still work, and new addresses for ones that moved.
+name: check boards
+on:
+  workflow_dispatch:
+    inputs: { extra: { description: "More company names to look for, separated by commas", required: false } }
+permissions: { contents: read }
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: node scripts/check-boards.mjs
+        env: { EXTRA: "${{ inputs.extra }}" }

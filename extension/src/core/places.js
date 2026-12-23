@@ -120,8 +120,11 @@ export function guessCountry(tz) {
 }
 
 // the first country a location string names (by alias or big city)
+const STATE = /,\s*(A[LKZR]|C[AOT]|DC|FL|GA|HI|I[DLNA]|K[SY]|LA|M[EDAINSOT]|N[EVHJMYCD]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[TA]|W[AVIY])(?![\p{L}\p{N}])/u;
 export function countryIn(text) {
   if (!text) return null;
+  // "Cambridge, MA" and "London, Ontario" aren't in the UK; "Berlin, DE" and "Cambridge, UK" still are where they say
+  if (!/[;|]|\bor\b/.test(text)) { if (/,\s*(ontario|ON)\b/i.test(text) && !/,\s*on\b/.test(text)) return "Canada"; if (STATE.test(text)) return "United States"; }
   for (const c of COUNTRIES) if (hasAlias(text, c) || (c.cities.length && words(c.cities).test(text))) return c.name;
   return null;
 }

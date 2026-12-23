@@ -14,8 +14,8 @@ export const KINDS = {
     return (j.jobs || []).map((x) => { const loc = x.location?.name || ""; return [{ source: "greenhouse", sourceId: String(x.id), title: x.title, company: b.name, location: loc, url: x.absolute_url, postedDate: isoDate(x.updated_at), description: stripHtml(x.content) }, /remote/i.test(loc)]; });
   },
   async ashby(http, b) {
-    const j = await getJson(http, `https://api.ashbyhq.com/posting-api/job-board/${b.slug}`);
-    return (j.jobs || []).map((x) => { const loc = [x.location, ...(x.secondaryLocations || []).map((s) => s.location)].filter(Boolean).join(" "); return [{ source: "ashby", sourceId: String(x.id), title: x.title, company: b.name, location: loc, url: x.jobUrl, postedDate: isoDate(x.publishedAt), description: x.descriptionPlain || "" }, !!x.isRemote]; });
+    const j = await getJson(http, `https://api.ashbyhq.com/posting-api/job-board/${b.slug}?includeCompensation=true`);
+    return (j.jobs || []).map((x) => { const loc = [x.location, ...(x.secondaryLocations || []).map((s) => s.location)].filter(Boolean).join(" "); return [{ source: "ashby", sourceId: String(x.id), title: x.title, company: b.name, location: loc, url: x.jobUrl, postedDate: isoDate(x.publishedAt), description: [x.descriptionPlain, x.compensation?.compensationTierSummary && `Pay: ${x.compensation.compensationTierSummary}`].filter(Boolean).join("\n") }, !!x.isRemote]; });
   },
   async lever(http, b) {
     const j = await getJson(http, `https://api.lever.co/v0/postings/${b.slug}?mode=json`);

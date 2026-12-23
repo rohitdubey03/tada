@@ -79,7 +79,7 @@ export function buildPages(roles, { now, base = "", sample = false }) {
         body: `<nav><a href="../index.html">${esc(c.name)}</a></nav><h1>${esc(name)} jobs with a visa in ${esc(c.the)}</h1><p class="lead">${lead} Updated ${esc(stamp)}.</p>${groups(c).map(([g, label]) => { const l = list.filter((r) => r.group === g); return l.length ? `<h2>${esc(label)} <i>${l.length}</i></h2><ul>${l.map(row).join("")}</ul>` : ""; }).join("")}` });
     }
   }
-  add("", "", { index: roles.length >= MIN, title: "Visa sponsorship jobs, checked against official registers | tada", desc: `${plural(roles.length, "open role")} in the UK, the Netherlands and Germany. Updated ${stamp}.`,
+  add("", "", { index: roles.length >= MIN, title: "Visa sponsorship jobs, checked against official registers | tada", desc: `${plural(roles.length, "open role")} in ${Object.entries(COUNTRIES).filter(([s]) => roles.some((r) => r.country === s)).map(([, c]) => c.the).join(", ")}. Updated ${stamp}.`,
     body: `<h1>Open roles that can come with a visa</h1><p class="lead">Taken from company career pages, checked against official sponsor registers and this year's pay limits. ${plural(roles.length, "role")}, updated ${esc(stamp)}.</p><div class="tiles">${tiles.join("")}</div>` });
   if (base && !sample) files["sitemap.xml"] = `<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">${urls.map((u) => `<url><loc>${esc(base + u)}</loc><lastmod>${new Date(now).toISOString().slice(0, 10)}</lastmod></url>`).join("")}</urlset>`;
   files["robots.txt"] = `User-agent: *\nAllow: /\n${files["sitemap.xml"] ? `Sitemap: ${base}sitemap.xml\n` : ""}`;
