@@ -16,6 +16,7 @@ import { buildDigest, findChatId, sendTelegram } from "./src/sync/telegram.js";
 import { sendWhatsApp, normPhone } from "./src/sync/whatsapp.js";
 import { rescorePersonal } from "./src/run/rescore.js";
 import { applyMails, undoMail, pollFeed } from "./src/sync/gmail.js";
+import { withApplyLink } from "./src/core/direct.js";
 import { needsWelcome } from "./src/core/welcome.js";
 import { fillAllowed, ATS_HOST } from "./src/core/fillhosts.js";
 
@@ -217,18 +218,33 @@ chrome.tabs.onRemoved.addListener(async (tabId) => { const m = await tabRoles();
 async function openRole(key, url) {
   const job = await (await db()).getJob(key);
   const tab = await chrome.tabs.create({ url: url || job?.url });
-  await markOpened(key, tab.id);
+  await markOpened(key, tab.id, !url);   // a chosen listing (the LinkedIn button in the details) stays where you sent it
 }
 // the role's page is open in this tab, however it was opened
-async function markOpened(key, tabId) {
+async function markOpened(key, tabId, skip = true) {
   const d = await db(), job = await d.getJob(key);
   await rememberTab(tabId, key);
+  if (skip) { const s = (await chrome.storage.session.get("skipTabs")).skipTabs || []; await chrome.storage.session.set({ skipTabs: [...s, tabId].slice(-50) }); }
   if (job) {
     const clicked = markClicked(job, new Date().toISOString());
     if (clicked) await d.putJob(clicked);
     const recent = ((await d.getMeta("recentClicks")) || []).filter((c) => c.key !== key && Date.now() - Date.parse(c.at) < 3 * 86400000);
     await d.setMeta("recentClicks", [{ key, at: new Date().toISOString() }, ...recent].slice(0, 100));
   }
+}
+
+// LinkedIn's Apply button, read on a job page you opened: keep the employer's address as the role's link,
+// and if you came from tada, go straight there (once per tab)
+async function onApplyLink({ id, url }, sender) {
+  if (!/^https:\/\/www\.linkedin\.com\/jobs\/view\//.test(sender.url || "") || !/^\d+$/.test(id || "")) return { ok: false };
+  const d = await db(), job = (await d.allJobs()).find((j) => j.listingIds?.includes(`linkedin:${id}`));
+  if (!job) return { ok: false };
+  const next = withApplyLink(job, url, new Map((await d.listingsFor(job.key)).map((x) => [x.id, x.url])));
+  if (next) await d.putJob(next);
+  const tab = sender.tab?.id, skip = (await chrome.storage.session.get("skipTabs")).skipTabs || [];
+  if (!skip.includes(tab)) return { ok: true };
+  await chrome.storage.session.set({ skipTabs: skip.filter((t) => t !== tab) });
+  return { ok: true, go: /^https?:\/\//.test(url) && (await getSettings(d)).skipLinkedin !== false && (await tabRoles())[tab] === job.key };
 }
 
 async function onApplied(msg, tabId) {
@@ -304,9 +320,10 @@ chrome.notifications.onButtonClicked.addListener(async (id) => {
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   (async () => {
     // content scripts may only report confirmations; everything else comes from the extension's own pages
-    if (_sender.tab && !_sender.url?.startsWith(chrome.runtime.getURL("")) && !["appliedDetected", "getFillData", "filledApplication", "landed", "mailSeen"].includes(msg.type)) return { error: "not allowed" };
+    if (_sender.tab && !_sender.url?.startsWith(chrome.runtime.getURL("")) && !["appliedDetected", "getFillData", "filledApplication", "landed", "mailSeen", "applyLink"].includes(msg.type)) return { error: "not allowed" };
     const d = await db();
     switch (msg.type) {
+      case "applyLink": return await onApplyLink(msg, _sender);
       case "landed": await onLanded(msg.href, _sender); return { ok: true };
       case "mailSeen": if (/^https:\/\/mail\.google\.com\//.test(_sender.url || "")) await onMails(msg.mails || []); return { ok: true };
       case "gmailChanged": await setupGmail(); return { ok: true };

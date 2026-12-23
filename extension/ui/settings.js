@@ -126,6 +126,8 @@ function statusSec() {
       field("Opened", "A role you open from the dashboard moves from New to Clicked.", h("span.chip.mint", "always on"), true),
       field("Applied", "When a job site shows “thank you for applying” or LinkedIn shows “application sent”, the role moves to Applied. Works on Greenhouse, Lever, Ashby, Workable, Workday, SmartRecruiters, iCIMS, BambooHR, Recruitee, Personio, Teamtailor and LinkedIn. You get a notification with Undo.",
         toggle(settings.autoApplied !== false, (v) => saveSettings({ autoApplied: v })), true),
+      field("Skip LinkedIn's page", "When a role is applied for on the employer's site, opening it takes you straight there. tada reads the address from LinkedIn's Apply button, so you need to be signed in to LinkedIn. Easy Apply roles stay on LinkedIn.",
+        toggle(settings.skipLinkedin !== false, (v) => saveSettings({ skipLinkedin: v })), true),
       field("Track replies from Gmail", h("span", "Spots interview invites, assessments, offers and rejections, and updates the role. When it isn't sure, it asks you on the dashboard. It checks unread mail every 15 minutes and reads what's on screen while Gmail is open. ",
         h("b", { style: "font-weight:560" }, "Everything stays in this browser: "), "tada keeps one sentence per job email and nothing from the rest. It never sends, deletes or changes mail.", gmailNote()),
         toggle(!!settings.gmail, async (v) => {

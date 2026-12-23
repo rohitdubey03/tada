@@ -1,10 +1,17 @@
-// Link straight to the employer's posting instead of the LinkedIn page in between. LinkedIn doesn't show
-// that link to visitors, so tada finds the same role on the employer's own job board.
+// Link straight to the employer's posting instead of the LinkedIn page in between. LinkedIn only shows
+// that link when you're signed in: tada reads it when you open the role, and before that looks for the same role on the employer's own job board.
 import { normCompany, normTitle } from "./filters.js";
 import { countryIn } from "./places.js";
 
 const ATS = new Set(["greenhouse", "ashby", "lever", "workable"]);
 const src = (id) => id.slice(0, id.indexOf(":"));
+
+// the employer's address read from LinkedIn's own Apply button; null when nothing changes
+export function withApplyLink(job, url, urls) {
+  if (!/^https?:\/\//.test(url) || (job.applyUrl === url && job.apply === "site")) return null;
+  const next = { ...job, apply: "site", applyUrl: url };
+  return { ...next, url: bestUrl(next, urls) };
+}
 
 export function bestUrl(job, urls) {
   const ids = job.listingIds || [], get = (id) => id && urls.get(id);

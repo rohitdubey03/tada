@@ -212,7 +212,7 @@ function roleRow(j) {
   const row = h("div.role" + (isOpen ? ".open" : "") + (state.focus === j.key ? ".focus" : "") + (j.status !== "new" ? ".seen" : "") + (j.closedAt ? ".closed" : ""), { "data-key": j.key, onclick: () => { isOpen ? state.open.delete(j.key) : state.open.add(j.key); renderList(); } },
     h("span.score." + scoreTone(j.score), String(j.score)),
     h("div.who", companyLogo(j.company), h("div", { style: "min-width:0" },
-      h("div.row", j.firstSeen > lastVisit ? h("span.fresh", { title: "Found since your last visit" }) : "", h("a.t.trunc", { href: j.url, "data-open": j.key, title: `Opens ${hostOf(j.url)} (marks it opened)`, onclick: (e) => { e.stopPropagation(); if (byBrowser(e)) return; e.preventDefault(); openRole(j); } }, j.title),
+      h("div.row", j.firstSeen > lastVisit ? h("span.fresh", { title: "Found since your last visit" }) : "", h("a.t.trunc", { href: j.url, "data-open": j.key, title: /linkedin\.com$/.test(hostOf(j.url)) && j.apply !== "easy" && settings.skipLinkedin !== false ? "Opens the employer's page, by way of LinkedIn (marks it opened)" : `Opens ${hostOf(j.url)} (marks it opened)`, onclick: (e) => { e.stopPropagation(); if (byBrowser(e)) return; e.preventDefault(); openRole(j); } }, j.title),
         j.closedAt ? h("span.chip.ember", { title: `No longer listed. tada noticed ${ago(j.closedAt)}.` }, "closed") : "",
         j.hardFail?.length ? h("span.chip.ember", "flagged") : "",
         visaChip(j),
