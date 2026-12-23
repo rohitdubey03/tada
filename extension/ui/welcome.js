@@ -26,12 +26,9 @@ function whatStep() {
   const file = h("input", { type: "file", accept: ".pdf,.docx,.txt,.md", hidden: true, onchange: async () => {
     const f = file.files[0]; if (!f) return;
     try {
-      const { resumeText } = await import("../src/resume.js");
-      const buf = await f.arrayBuffer();
-      const text = await resumeText(buf.slice(0), f.name);
-      if (!text.trim()) throw new Error("That file had no readable text.");
-      await d.setMeta("resume", { name: f.name, text, uploadedAt: new Date().toISOString() });
-      await d.setMeta("resumeFile", { name: f.name, type: f.type || "application/pdf", data: buf });
+      const { saveResume } = await import("../src/resume.js");
+      const { text } = await saveResume(d, f);
+      if (!text) throw new Error("Saved for applications, but it had no readable text. Type your role instead.");
       a.resume = { name: f.name, skills: extractSkills(text).length };
       const role = guessRole(text);
       if (role && !a.roles.trim()) a.roles = role;

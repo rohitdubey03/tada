@@ -7,7 +7,7 @@ import { KINDS } from "../src/sources/boards.js";
 import { createHttp } from "../src/sources/http.js";
 import { SEED_BOARDS } from "../src/core/seed_boards.js";
 import { mascot } from "./mascot.js";
-import { resumeText } from "../src/resume.js";
+import { saveResume, removeResume } from "../src/resume.js";
 import { extractSkills } from "../src/core/skills.js";
 import { historyStats } from "../src/core/personal.js";
 import { COUNTRY_NAMES, findCountry, guessCountry } from "../src/core/places.js";
@@ -99,10 +99,11 @@ async function resumeSec() {
   const file = h("input", { type: "file", accept: ".pdf,.docx,.txt,.md", hidden: true, onchange: async () => {
     const f = file.files[0]; if (!f) return;
     try {
-      const buf = await f.arrayBuffer();
-      await save(await resumeText(buf, f.name), f.name);
-      await d.setMeta("resumeFile", { name: f.name, type: f.type || "application/pdf", data: buf });  // attached to applications by autofill
-    } catch (e) { toast(e.message, true); }
+      const { text } = await saveResume(d, f);
+      if (text) toast(`Resume saved. ${extractSkills(text, settings.extraSkills || []).length} skills found.`);
+      else toast("Saved, and tada will attach it to applications. It has no readable text, so paste the text below to see resume fit.", true);
+      render();
+    } catch (e) { file.value = ""; toast(e.message, true); }
   } });
   const paste = h("textarea.input", { rows: 5, placeholder: "Or paste your resume text here", value: "" });
   const extra = h("textarea.input", { rows: 2, value: csv(settings.extraSkills), placeholder: "Hex, Sigma, Looker Studio" });
@@ -110,7 +111,7 @@ async function resumeSec() {
     h("div.console",
       field(resume ? resume.name : "No resume yet", resume ? `Added ${ago(resume.uploadedAt)} · ${skills.length} skills found` : "PDF, Word (.docx) or text",
         h("div.row", file, h("button.ghost", { onclick: () => file.click() }, icon("up"), resume ? "Replace" : "Upload"),
-          resume ? h("button.ghost.danger", { onclick: async () => { await d.setMeta("resume", null); toast("Resume removed"); render(); } }, "Remove") : ""), true),
+          resume ? h("button.ghost.danger", { onclick: async () => { await removeResume(d); toast("Resume removed"); render(); } }, "Remove") : ""), true),
       skills.length ? h("div.field", h("div.lbl", "Skills found on it"), h("div.row", { style: "flex-wrap:wrap;gap:.375rem" }, ...skills.map((x) => h("span.chip.mint", x)))) : "",
       h("div.field", h("div.lbl", "Paste instead"), paste, h("div", h("button.ghost", { onclick: () => save(paste.value, "Pasted resume") }, "Save pasted text"))),
       field("Extra skills to look for", "Tools or terms that matter to you but aren't on the built-in list. Comma separated. Roles found from now on pick them up.",
@@ -262,7 +263,7 @@ async function applicantSec() {
       field("I need visa sponsorship to work outside my country", "Sponsorship and work-permit questions are answered from this and the job's country. In your own country the answers are “no sponsorship needed” and “authorised”.", toggle(v.needsSponsorship !== false, (x) => { v.needsSponsorship = x; }), true),
       field("Open to relocating", null, toggle(v.relocate !== false, (x) => { v.relocate = x; }), true),
       field("Decline diversity questions", "Gender, ethnicity, veteran and disability questions get “prefer not to say” where the form offers it.", toggle(v.eeoDecline !== false, (x) => { v.eeoDecline = x; }), true),
-      field("Resume file", file ? `${file.name} is attached to applications` : "Upload your resume under Resume above to have it attached automatically", file ? h("span.chip.mint", "ready") : h("span.chip.amber", "missing"), true),
+      field("Resume file", file ? `${file.name} is attached to applications` : (await d.getMeta("resume")) ? "tada has your resume's text but not the file. Upload it once more under Resume above." : "Upload your resume under Resume above to have it attached automatically", file ? h("span.chip.mint", "ready") : h("span.chip.amber", "missing"), true),
       h("div", { style: "padding:.5rem 1rem 1rem" }, h("button.rec", { onclick: async () => {
         if (!v.firstName || !v.email) return toast("Add at least your first name and email", true);
         await d.setMeta("applicant", { ...v, city: settings.home?.city || v.city, country: settings.home?.country || v.country });
