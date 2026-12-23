@@ -171,7 +171,19 @@ async function registers(force = false) {
   return report;
 }
 
+// Pages open during an update keep the old copy of tada's page scripts, which can't talk to the new one.
+// Put a fresh copy in them, so an application you're in the middle of is still noticed.
+async function refreshOpenPages() {
+  for (const cs of chrome.runtime.getManifest().content_scripts) {
+    for (const t of await chrome.tabs.query({ url: cs.matches })) {
+      if (t.discarded) continue;                                       // asleep: it reloads with the new copy
+      await chrome.scripting.executeScript({ target: { tabId: t.id, allFrames: !!cs.all_frames }, files: cs.js }).catch(() => {});
+    }
+  }
+}
+
 chrome.runtime.onInstalled.addListener(async ({ reason } = {}) => { await firstRunSetup(); await setupGmail().catch(() => {}); if (reason === "install" && await isNew()) chrome.tabs.create({ url: chrome.runtime.getURL("ui/welcome.html") });
+  if (reason === "update") await refreshOpenPages().catch((e) => console.warn("open pages", e));
   if (reason === "update") await rescorePersonal(await db()).catch((e) => console.warn("rescore", e));  // new scoring rules reach roles already saved
   await resume(); await scheduleAlarms(); chrome.alarms.create("registers", { delayInMinutes: 1, periodInMinutes: 720 }); });
 chrome.runtime.onStartup.addListener(async () => { setupGmail().catch(() => {}); await scheduleAlarms(); if (!(await chrome.alarms.get("registers"))) chrome.alarms.create("registers", { delayInMinutes: 2, periodInMinutes: 720 }); followUpNotice(await db(), await getSettings(await db())).catch(() => {}); await resume(); });

@@ -19,14 +19,21 @@
   const jobId = (href) => String(href).match(/\/jobs\/view\/(?:[^/?#]*-)?(\d+)/)?.[1] || null;
   globalThis.__tadaApply = { unwrap, findApply, jobId };
   if (typeof chrome === "undefined" || !chrome.runtime?.id || typeof document === "undefined") return;
+  if (globalThis.__tadaApplyOn) return;
+  globalThis.__tadaApplyOn = true;
+  // After tada is updated, a page that was already open keeps this old copy, which can't reach tada any more.
+  // It goes quiet (tada puts a fresh copy in the page) instead of throwing errors.
+  const alive = () => { try { return !!chrome.runtime?.id; } catch { return false; } };
+  const send = async (m) => { try { return alive() ? await chrome.runtime.sendMessage(m) : null; } catch { return null; } };
 
   let done = false;
   const look = async () => {
     if (done) return;
+    if (!alive()) { obs.disconnect(); return; }
     const url = findApply(document), id = jobId(location.href);
     if (!url || !id) return;
     done = true; obs.disconnect();
-    const r = await chrome.runtime.sendMessage({ type: "applyLink", id, url }).catch(() => null);
+    const r = await send({ type: "applyLink", id, url });
     if (r?.go) location.replace(url);        // replace: Back doesn't land on LinkedIn and bounce you forward again
   };
   const obs = new MutationObserver(look);

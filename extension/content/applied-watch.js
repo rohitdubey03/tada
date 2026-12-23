@@ -27,24 +27,31 @@
   }
   globalThis.__jfDetect = { isConfirmation };
   if (typeof chrome === "undefined" || !chrome.runtime?.id || typeof document === "undefined") return;
+  if (globalThis.__jfWatching) return;
+  globalThis.__jfWatching = true;
+  // After tada is updated, a page that was already open keeps this old copy, which can't reach tada any more.
+  // It goes quiet (tada puts a fresh copy in the page) instead of throwing errors.
+  const alive = () => { try { return !!chrome.runtime?.id; } catch { return false; } };
+  const send = async (m) => { try { return alive() ? await chrome.runtime.sendMessage(m) : null; } catch { return null; } };
 
   // the employer's application page, so next time tada can link straight here
-  if (window.top === window && location.pathname.length > 1 && ATS.test(location.hostname)) chrome.runtime.sendMessage({ type: "landed", href: location.origin + location.pathname }).catch(() => {});
+  if (window.top === window && location.pathname.length > 1 && ATS.test(location.hostname)) send({ type: "landed", href: location.origin + location.pathname });
 
   let sentFor = "";
-  let timer;
+  let timer, obs;
   const check = () => {
+    if (!alive()) { obs?.disconnect(); return; }
     const href = location.href;
     if (sentFor === href) return;
     const text = document.body ? document.body.innerText : "";
     if (isConfirmation(text, href)) {
       sentFor = href;
-      chrome.runtime.sendMessage({ type: "appliedDetected", href, title: document.title }).catch(() => {});
+      send({ type: "appliedDetected", href, title: document.title });
     }
   };
   const schedule = () => { clearTimeout(timer); timer = setTimeout(check, 800); };
   check();
-  const obs = new MutationObserver(schedule);
+  obs = new MutationObserver(schedule);
   obs.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
   setTimeout(() => obs.disconnect(), 30 * 60 * 1000);
 })();

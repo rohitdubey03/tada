@@ -92,6 +92,11 @@
   if (typeof document === "undefined" || typeof chrome === "undefined" || !chrome.runtime?.id) return;
   // injected a second time from the popup: the page side is already running
   if (globalThis.__tadaPage) return;
+  // After tada is updated, a page that was already open keeps this old copy, which can't reach tada any more.
+  // It goes quiet (tada puts a fresh copy in the page) instead of throwing errors.
+  const alive = () => { try { return !!chrome.runtime?.id; } catch { return false; } };
+  const send = async (m) => { try { return alive() ? await chrome.runtime.sendMessage(m) : null; } catch { return null; } };
+  document.querySelectorAll("[data-tada-fill]").forEach((e) => e.remove());   // a button left by the copy from before an update
 
   // ---------- page side ----------
   const labelOf = (el) => {
@@ -127,7 +132,8 @@
   const required = (el) => el.required || el.getAttribute("aria-required") === "true" || /\*/.test(labelOf(el));
 
   async function fill() {
-    const data = await chrome.runtime.sendMessage({ type: "getFillData", href: location.href, title: document.title });
+    if (!alive()) { say("tada was just updated. Refresh this page, then try again."); return; }
+    const data = await send({ type: "getFillData", href: location.href, title: document.title });
     if (data?.error) { say("tada can't fill this page. Open the tada popup and press “Fill this page” to allow it."); return; }
     if (!data?.profile) { say("Add your details in tada Settings → Applicant details first."); return; }
     const p = data.profile, ctx = { jobCountry: data.jobCountry };
@@ -185,7 +191,7 @@
     const first = document.querySelector("[data-tada=review]");
     if (first) first.scrollIntoView({ block: "center", behavior: "smooth" });
     say(`Filled ${filled} field${filled === 1 ? "" : "s"}.${review ? ` ${review} need${review === 1 ? "s" : ""} you (yellow).` : ""} Check everything, then submit.`);
-    chrome.runtime.sendMessage({ type: "filledApplication", href: location.href, filled, review }).catch(() => {});
+    send({ type: "filledApplication", href: location.href, filled, review });
   }
 
   // floating button in a shadow root so the page's styles don't touch it
@@ -222,9 +228,9 @@
   }
   // keep watching: on many sites the form only appears after "Apply", or the page swaps views without reloading
   let queued = false;
-  const check = () => { queued = false; mount(); };
+  const check = () => { queued = false; if (!alive()) { obs.disconnect(); return; } mount(); };
   mount();
-  new MutationObserver(() => { if (!queued && !(host?.isConnected) && !hidden) { queued = true; setTimeout(check, 400); } })
-    .observe(document.documentElement, { childList: true, subtree: true });
+  const obs = new MutationObserver(() => { if (!queued && !(host?.isConnected) && !hidden) { queued = true; setTimeout(check, 400); } });
+  obs.observe(document.documentElement, { childList: true, subtree: true });
   globalThis.__tadaPage = { fill: () => { hidden = false; mount(true); return fill(); }, mount };
 })();

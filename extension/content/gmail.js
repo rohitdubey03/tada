@@ -25,13 +25,19 @@
   globalThis.__tadaMail = { readRows, readOpen };
   if (typeof chrome === "undefined" || !chrome.runtime?.id || typeof document === "undefined" || globalThis.__tadaMailOn) return;
   globalThis.__tadaMailOn = true;
+  // After tada is updated, a page that was already open keeps this old copy, which can't reach tada any more.
+  // It goes quiet (tada puts a fresh copy in the page) instead of throwing errors.
+  const alive = () => { try { return !!chrome.runtime?.id; } catch { return false; } };
+  const send = async (m) => { try { return alive() ? await chrome.runtime.sendMessage(m) : null; } catch { return null; } };
   const sent = new Set();
   let timer = 0;
   const scan = () => {
     timer = 0;
+    if (!alive()) { obs.disconnect(); return; }
     const fresh = [...readRows(document), ...readOpen(document)].filter((m) => { const k = `${m.email}|${m.subject}|${m.at}|${!!m.full}`; if (sent.has(k)) return false; sent.add(k); return true; });
-    if (fresh.length) chrome.runtime.sendMessage({ type: "mailSeen", mails: fresh }).catch(() => {});
+    if (fresh.length) send({ type: "mailSeen", mails: fresh });
   };
-  new MutationObserver(() => { timer ||= setTimeout(scan, 1500); }).observe(document.documentElement, { childList: true, subtree: true });
+  const obs = new MutationObserver(() => { timer ||= setTimeout(scan, 1500); });
+  obs.observe(document.documentElement, { childList: true, subtree: true });
   scan();
 })();
