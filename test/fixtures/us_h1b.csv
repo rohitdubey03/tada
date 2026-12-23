@@ -1,0 +1,4 @@
+Fiscal Year,Employer (Petitioner) Name,Tax ID,Industry (NAICS) Code,Petitioner City,Petitioner State,Petitioner Zip Code,Initial Approval,Initial Denial,Continuing Approval,Continuing Denial
+2023,"STRIPE, INC.",1234,51 - Information,SAN FRANCISCO,CA,94080,40,1,120,2
+2023,RAMP BUSINESS CORPORATION,5678,52 - Finance,NEW YORK,NY,10010,5,0,7,0
+2023,TINY CO LLC,9999,54,AUSTIN,TX,78701,0,1,0,0

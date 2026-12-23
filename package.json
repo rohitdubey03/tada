@@ -1,0 +1,15 @@
+{
+  "name": "job-finder-extension",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "check": "node scripts/check-extension.mjs",
+    "package": "node scripts/check-extension.mjs && rm -f tada-extension.zip && cd extension && zip -qr ../tada-extension.zip . -x \"*.DS_Store\" && cd .. && cp INSTALL.md /tmp/INSTALL.md && zip -qj tada-extension.zip INSTALL.md"
+  },
+  "devDependencies": {
+    "fake-indexeddb": "^6.0.0",
+    "pdfjs-dist": "^4.10.38",
+    "xlsx": "^0.18.5"
+  }
+}

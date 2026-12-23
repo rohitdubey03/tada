@@ -1,0 +1,473 @@
+import { db, h, icon, send, ago, toast, seg, hscroll, toggle, themeButton, link, STATUS_TONE, scoreTone, MODE_LABEL, SPONS_LABEL, SOURCE_LABEL } from "./common.js";
+import { filterJobs, savedView, SAVED_VIEWS, toCsv, exportRows, fitFor, sortJobs, SORTS, explainRun } from "../src/ui/viewmodel.js";
+import { extractSkills } from "../src/core/skills.js";
+import { followUpDue, isWatched } from "../src/core/personal.js";
+import { rescorePersonal } from "../src/run/rescore.js";
+import { seedFromJob, likeSignal } from "../src/core/likeness.js";
+import { monogram } from "../src/core/logos.js";
+import { normCompany } from "../src/core/filters.js";
+import { payCheck, needsVisa, CHECKED } from "../src/core/visa.js";
+import { REGISTERS } from "../src/core/sponsors.js";
+import { countryIn } from "../src/core/places.js";
+import { answerMail, undoMail } from "../src/sync/gmail.js";
+import { withHistory, autopsy, companyReplyTimes, skillGaps, bestRoute } from "../src/core/insights.js";
+import { STATUSES } from "../src/core/defaults.js";
+import * as XLSX from "../vendor/xlsx.mjs";
+import { startTour } from "./tour.js";
+import { needsWelcome } from "../src/core/welcome.js";
+import { hideClosed } from "../src/core/closed.js";
+import { mascot } from "./mascot.js";
+const tada = mascot("idle", 38);
+let wasRunning = false;
+
+const app = document.getElementById("app");
+const state = { tab: "roles", view: "Best matches", filters: savedView("Best matches"), open: new Set() };
+let d, mailLog = [], logos = {}, registers = {}, jobs = [], profiles = [], lastVisit, urls = new Map(), sheetUrl, resumeSkills = [], settings = {}, setup = {};
+state.sort = (() => { try { return localStorage.getItem("jf.sort") || "score"; } catch { return "score"; } })();
+
+// a practice role, shown only during the tour when no real roles have arrived; never saved
+let demo = null;
+const DEMO = () => ({ demo: true, key: "__demo", profileIds: [], title: "Example role", company: "Example company", location: "Practice only, not a real job", url: "", postedDate: new Date().toISOString().slice(0, 10), score: 9,
+  breakdown: [{ signal: "title matches a keyword", points: 3, evidence: "Example role" }, { signal: "visa/relocation support stated", points: 3, evidence: "We sponsor visas and help you move." }, { signal: "remote", points: 3, evidence: "Work from anywhere" }],
+  hardFail: [], analysis: { workMode: "remote_eligible", sponsorship: "confirmed" }, firstSeen: new Date().toISOString(), lastSeen: new Date().toISOString(), status: "new", notes: "", listingIds: [] });
+const saveJob = async (j) => { if (!j.demo) await d.putJob(j); };
+
+async function load() {
+  d = await db;
+  [jobs, profiles] = await Promise.all([d.allJobs(), d.getProfiles()]);
+  if (demo && !jobs.length) jobs = [demo];
+  urls = new Map((await d.allListings()).map((l) => [l.id, l.url]));
+  ({ sheetUrl } = await chrome.storage.local.get("sheetUrl"));
+  logos = (await d.getMeta("logos")) || {};
+  mailLog = (await d.getMeta("mailLog")) || [];
+  const resume = await d.getMeta("resume");
+  for (const id of Object.keys(REGISTERS)) registers[id] ??= !!(await d.getMeta(`register.${id}`));
+  settings = (await d.getMeta("settings")) || {};
+  resumeSkills = resume?.text ? extractSkills(resume.text, settings.extraSkills || []) : [];
+  setup = { location: !!settings.home?.country && !settings.home?.guessed, profile: !!(await d.getMeta("profileReviewed")), resume: !!resume?.text, tracker: (await d.getApplied()).length > 0,
+    watch: (settings.watchlist || []).length > 0, run: (await d.getRuns(1)).some((r) => r.status === "done"), dismissed: !!(await d.getMeta("onboardingDismissed")) };
+}
+
+const posted = (j) => (j.postedDate ? ago(`${j.postedDate}T12:00:00Z`).replace(" h ago", "h ago") : "");
+
+async function openRole(j, url) {
+  if (j.demo) { toast("This is a practice role. Real ones open the listing."); return; }
+  await send({ type: "openRole", key: j.key, url });
+  if (j.status === "new") { j.status = "clicked"; j.statusAt = new Date().toISOString(); renderList(); }
+}
+
+const fuDays = () => settings.followUpDays ?? 7;
+const LIKED = new Set(["shortlisted", "applied", "assessment", "interview", "offer"]);
+async function setStatus(j, status) {
+  const was = j.status;
+  Object.assign(j, withHistory(j, status), { appliedAuto: false });
+  await saveJob(j); renderList();
+  // roles you shortlist or apply to teach tada what you like
+  if (!j.demo && settings.learnLikes !== false && LIKED.has(was) !== LIKED.has(status)) { await rescorePersonal(d); await load(); renderList(); }
+}
+async function followedUp(j) {
+  j.followedUpAt = new Date().toISOString(); await saveJob(j);
+  toast(`Next reminder in ${fuDays()} days`); renderList();
+}
+async function moreLikeThis(j) {
+  if (j.demo) return;
+  const thin = !(j.analysis?.terms?.length >= 5) && !(j.analysis?.skills?.length >= 3);
+  if (thin) { toast("tada didn't read this role's description, so there isn't enough to compare. Paste the JD in Settings → Roles like this instead."); return; }
+  const likes = settings.likes || [];
+  if (likes.some((l) => l.jobKey === j.key)) { toast("Already in your picks"); return; }
+  const seed = seedFromJob(j);
+  settings = { ...settings, likes: [...likes, seed] };
+  await d.setMeta("settings", settings);
+  await rescorePersonal(d); await load();
+  const n = jobs.filter((x) => likeSignal(x, [seed], settings.weights)).length;
+  toast(`${n ? `${n} role${n === 1 ? "" : "s"} you already have look like it.` : "Nothing you already have looks like it yet."} New ones get points on every run. See “Like your picks”.`);
+  renderList();
+}
+async function toggleWatch(j) {
+  if (j.demo) { toast("On a real role, this watches the company for you."); state.demoStar = true; return; }
+  const list = settings.watchlist || [];
+  const on = isWatched(j, list);
+  settings = { ...settings, watchlist: on ? list.filter((w) => !isWatched({ company: w }, [j.company])) : [...list, j.company] };
+  await d.setMeta("settings", settings);
+  await rescorePersonal(d); await load();
+  toast(on ? `${j.company} removed from your watchlist` : `Watching ${j.company}. You'll get a notification when they post a matching role.`);
+  renderList();
+}
+
+function statusPill(j) {
+  const sel = h("select.pill" + (STATUS_TONE[j.status] ? "." + STATUS_TONE[j.status] : ""), { "aria-label": "Status", onclick: (e) => e.stopPropagation(),
+    onchange: (e) => setStatus(j, e.target.value) },
+    ...STATUSES.map((s) => h("option", { value: s, selected: s === j.status }, s)));
+  return sel;
+}
+
+// one tag that sums up the visa check: who the employer is and what the job pays
+const VISA_CHIP = { likely: [".mint", "visa looks possible"], sponsor: [".mint", "visa sponsor"], pay: [".mint", "visa pay ok"], low: [".amber", "pay under visa limit"], refused: null };
+const visaLine = (j) => (j.breakdown || []).find((b) => b.visa || b.source === "register");
+function visaChip(j) {
+  const b = visaLine(j), c = b && (b.visa ? VISA_CHIP[b.visa] : VISA_CHIP.sponsor);
+  return c ? h("span.chip" + c[0], { title: b.evidence }, c[1]) : "";
+}
+function visaBlock(j) {
+  const country = countryIn(j.location || ""), mode = j.analysis?.workMode;
+  if (!needsVisa(settings.home?.country, country) || mode === "remote_eligible" || mode === "remote_region") return "";
+  const id = Object.keys(REGISTERS).find((k) => REGISTERS[k].country === country), pay = payCheck(j, { home: settings.home, age: settings.visaAge });
+  if (!id && !pay) return "";
+  const b = visaLine(j), listed = b && (b.register || (b.source === "register" && b.evidence)), said = j.analysis?.sponsorship;
+  const row = (tone, label, text) => h("div.vrow", h("span.vdot" + tone), h("span.lbl", label), h("span.sub", text));
+  return h("div.visa", h("div.lbl", `Can you get a visa for this? · ${country}`),
+    country === "Germany" ? row("", "Employer", "Germany has no sponsor list. Any employer there can hire from abroad.")
+      : listed ? row(".ok", "Employer", listed) : row("", "Employer", registers[id] ? "Not matched on the official sponsor list. It may be listed under another name." : "Sponsor list not downloaded yet."),
+    said === "refused" ? row(".bad", "This ad", "Says it won't sponsor.") : said === "confirmed" ? row(".ok", "This ad", "Mentions visa or relocation help.") : row("", "This ad", "Doesn't mention sponsorship."),
+    pay ? row({ clears: ".ok", below: country === "Germany" ? ".warn" : ".bad", partly: ".warn", reduced: ".warn" }[pay.verdict] || "", "Pay", pay.text) : "",
+    ...(pay?.notes || []).map((t) => row(".warn", "Know this", t)),
+    pay ? h("div.sub.faint", `${pay.year} limits, checked ${CHECKED}${pay.stale ? "; newer ones may apply" : ""}. Guidance, not legal advice. `, link(pay.source, "Official page")) : "");
+}
+
+function detail(j) {
+  const a = j.analysis || {};
+  const notes = h("textarea.input", { rows: 3, value: j.notes || "", placeholder: "Notes. These sync to the Google Sheet." });
+  return h("div.detail",
+    h("div.col",
+      h("div.lbl", "Why it scored ", h("span.mono", String(j.score))),
+      h("div.why", ...(j.breakdown || []).map((b) => h("div.row", { style: "align-items:flex-start" },
+        h("span.pt" + (b.points > 0 ? ".ok" : b.points < 0 ? ".bad" : ".faint"), (b.points > 0 ? "+" : "") + b.points),
+        h("div.grow", h("div", { style: "font-size:13px" }, b.signal, b.source === "register" ? h("span.chip.mint", { style: "margin-left:.375rem;height:1.125rem", title: "From an official visa-sponsor register. It shows the company has sponsored or may sponsor visas, not that this role will." }, "official register")
+          : b.personal ? h("span.chip.amber", { style: "margin-left:.375rem;height:1.125rem", title: "From your watchlist or past applications" }, "yours") : ""), b.evidence ? h("div.quote", b.evidence) : "")))),
+      j.hardFail?.length ? h("div.banner.err", "Flagged: " + j.hardFail.join(", ")) : ""),
+    h("div.col",
+      j.closedAt ? h("div.banner.err", `This role was taken down (noticed ${ago(j.closedAt)}).${["applied", "assessment", "interview"].includes(j.status) ? " That's common once a company has enough applicants, and doesn't mean you're out." : ""}`) : "",
+      followUpDue(j, Date.now(), fuDays()) != null ? h("div.banner.warn", { style: "display:flex;align-items:center;gap:.5rem" }, icon("bell", 14),
+        h("span.grow", `Applied ${followUpDue(j, Date.now(), fuDays())} days ago with no update. A short follow-up to the recruiter often gets a reply.`),
+        h("button.ghost", { onclick: () => followedUp(j) }, "Followed up")) : "",
+      fitBlock(j),
+      h("div.row", { style: "flex-wrap:wrap" },
+        h("span.chip" + (a.sponsorship === "confirmed" ? ".mint" : a.sponsorship === "refused" ? ".ember" : ".faint"), SPONS_LABEL[a.sponsorship] || "Sponsorship unknown"),
+        a.years != null ? h("span.chip.faint", `${a.years}+ years`) : "",
+        (a.languages || []).length ? h("span.chip.amber", a.languages.join(", ")) : ""),
+      ...mailLog.filter((e) => e.key === j.key && !e.pending && !e.undone && !e.ignored).slice(0, 2).map((e) => h("div.banner", { style: "display:flex;gap:.5rem;align-items:center" }, h("span.grow", `${NEWS[e.status]}, from Gmail ${ago(e.at)}: “${e.quote}”`),
+        j.status === e.status ? h("button.ghost", { onclick: async () => { await undoMail(d, e.id); await load(); renderList(); toast(`Back to ${e.prev}`); } }, "Undo") : "")),
+      a.evidence?.sponsorship ? h("div.quote", a.evidence.sponsorship) : "",
+      visaBlock(j),
+      h("div.lbl", { style: "margin-top:.25rem" }, "Listed on"),
+      h("div.row", { style: "flex-wrap:wrap" }, ...(j.listingIds || []).map((id) => h("button.ghost", { onclick: () => openRole(j, urls.get(id) || j.url) },
+        SOURCE_LABEL[id.split(":")[0]] || id.split(":")[0], icon("ext")))),
+      notes,
+      h("div.row", h("span.sub.grow", `First seen ${ago(j.firstSeen)} · last seen ${ago(j.lastSeen)}${j.appliedAuto ? " · marked applied automatically" : ""}`),
+        h("button.ghost", { title: "Find roles like this one: tada compares skills and key phrases", onclick: () => moreLikeThis(j) }, icon("plus"), "More like this"),
+        h("button.ghost", { onclick: async () => { j.notes = notes.value; j.notesAt = new Date().toISOString(); await saveJob(j); toast("Notes saved"); } }, "Save notes"))));
+}
+
+// the company's logo when a job source gave one, a coloured monogram otherwise (and if the image fails)
+function companyLogo(company) {
+  const m = monogram(company);
+  const box = h("span.logo", { style: `--h:${m.hue}`, "aria-hidden": "true" }, h("span.mono-l", m.text));
+  const url = logos[normCompany(company)];
+  if (url) {
+    const img = h("img", { src: url, alt: "", loading: "lazy", decoding: "async", referrerpolicy: "no-referrer" });
+    img.onload = () => box.classList.add("has-img");
+    img.onerror = () => { img.remove(); logos[normCompany(company)] = null; };
+    box.append(img);
+  }
+  return box;
+}
+
+const fitTone = (p) => (p >= 70 ? ".mint" : p >= 45 ? ".amber" : ".faint");
+function fitChip(j) {
+  const f = fitFor(j, resumeSkills);
+  return f ? h("span.chip.hide-sm" + fitTone(f.pct), { title: `Your resume has ${f.have.length} of the ${f.have.length + f.missing.length} skills this role mentions` }, `${f.pct}% fit`) : h("span.hide-sm");
+}
+
+function fitBlock(j) {
+  const skills = j.analysis?.skills;
+  if (!skills?.length) return "";
+  const f = fitFor(j, resumeSkills);
+  if (!resumeSkills.length) return h("div.sub", "Skills it asks for: ", skills.join(", "), ". ", h("a.link", { href: "settings.html#resume" }, "Add your resume"), " to see how well you fit.");
+  if (!f) return h("div.sub", "Skills it asks for: ", skills.join(", "));
+  return h("div.col", { style: "gap:.375rem" },
+    h("div.lbl", "Resume fit ", h("span.mono" + ({ ".mint": ".ok", ".amber": ".warn", ".faint": ".muted" })[fitTone(f.pct)], `${f.pct}%`)),
+    h("div.row", { style: "flex-wrap:wrap;gap:.375rem" }, ...f.have.map((x) => h("span.chip.mint", x)), ...f.missing.map((x) => h("span.chip.faint", { title: "Not found on your resume" }, "+ " + x))),
+    f.missing.length ? h("div.sub", "Grey ones aren't on your resume. Add them if you have them.") : "");
+}
+
+const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return "the listing"; } };
+function roleRow(j) {
+  const isOpen = state.open.has(j.key);
+  const row = h("div.role" + (isOpen ? ".open" : "") + (state.focus === j.key ? ".focus" : "") + (j.status !== "new" ? ".seen" : "") + (j.closedAt ? ".closed" : ""), { "data-key": j.key, onclick: () => { isOpen ? state.open.delete(j.key) : state.open.add(j.key); renderList(); } },
+    h("span.score." + scoreTone(j.score), String(j.score)),
+    h("div.who", companyLogo(j.company), h("div", { style: "min-width:0" },
+      h("div.row", j.firstSeen > lastVisit ? h("span.fresh", { title: "Found since your last visit" }) : "", h("a.t.trunc", { href: j.url, title: `Opens ${hostOf(j.url)} (marks it opened)`, onclick: (e) => { e.preventDefault(); e.stopPropagation(); openRole(j); } }, j.title),
+        j.closedAt ? h("span.chip.ember", { title: `No longer listed. tada noticed ${ago(j.closedAt)}.` }, "closed") : "",
+        j.hardFail?.length ? h("span.chip.ember", "flagged") : "",
+        visaChip(j),
+        j.apply === "easy" && /linkedin\.com/.test(j.url || "") ? h("span.chip.faint", { title: "You apply on LinkedIn itself" }, "Easy Apply") : "",
+        followUpDue(j, Date.now(), fuDays()) != null ? h("span.chip.amber", { title: "Applied a while ago with no update" }, icon("bell", 11), `follow up · ${followUpDue(j, Date.now(), fuDays())}d`) : ""),
+      h("div.sub.trunc", [j.company, j.location, posted(j)].filter(Boolean).join(" · ")))),
+    fitChip(j),
+    h("span.chip.faint.hide-sm", MODE_LABEL[j.analysis?.workMode] || ""),
+    h("span.mono.muted.hide-sm", j.analysis?.salary?.text || ""),
+    statusPill(j),
+    h("button.icon-btn.star" + (isWatched(j, settings.watchlist) ? ".on" : ""), { title: isWatched(j, settings.watchlist) ? `Stop watching ${j.company}` : `Watch ${j.company}: get notified when they post a matching role`,
+      "aria-label": "Watch company", onclick: (e) => { e.stopPropagation(); toggleWatch(j); } }, icon("star", 15)),
+    icon("chev"));
+  return isOpen ? [row, detail(j)] : [row];
+}
+
+let listEl, countEl;
+function renderList() {
+  const list = sortJobs(filterJobs(jobs, { ...state.filters, lastVisit, resumeSkills, followUpDays: fuDays(), now: Date.now(), watchlist: settings.watchlist || [] }), state.sort, resumeSkills);
+  const shut = state.filters.closed || state.filters.showHidden ? 0 : jobs.filter(hideClosed).length;
+  countEl.replaceChildren(`${list.length} of ${jobs.length} roles`, ...(shut ? [" · ", h("button.link", { onclick: () => { state.view = null; state.filters = { closed: true, showFlagged: true, showHidden: true }; render(); } }, `${shut} closed, hidden`)] : []));
+  listEl.replaceChildren(...(list.length ? list.flatMap(roleRow)
+    : [h("div.empty", mascot(jobs.length ? "idle" : wasRunning ? "searching" : "sleepy", 84), h("div.lbl", jobs.length ? "Nothing matches these filters" : "No roles yet"),
+        h("div.sub", jobs.length ? "Try Everything, or lower the minimum score." : wasRunning ? "Searching. Roles appear here as they’re found." : "Click Run, or wait for the 12:00 and 20:00 runs."))]));
+  listEl.list = list;
+}
+
+// emails tada matched to an application but couldn't read with confidence
+const NEWS = { applied: "Application received", assessment: "Assessment", interview: "Interview", offer: "Offer", rejected: "Rejected" };
+function mailCard() {
+  const ask = mailLog.filter((e) => e.pending).map((e) => ({ ...e, roles: e.keys.map((k) => jobs.find((j) => j.key === k)).filter(Boolean) })).filter((e) => e.roles.length);
+  if (!ask.length) return "";
+  const act = async (e, key, status) => { await answerMail(d, e.id, key, status); if (status) await rescorePersonal(d); await load(); toast(status ? "Updated" : "Ignored"); render(); };
+  return h("section.console.in", h("div.console-top", { style: "padding:.875rem 1rem" }, h("div.grow", h("div.lbl", `${ask.length} email${ask.length > 1 ? "s" : ""} to check`), h("div.sub", "Replies from Gmail that tada wasn't sure about."))),
+    ...ask.slice(0, 5).map((e) => {
+      const role = h("select.input.sm", { "aria-label": "Role" }, ...e.roles.map((j) => h("option", { value: j.key }, `${j.title} · ${j.company}`)));
+      const st = h("select.input.sm", { "aria-label": "What it says" }, e.status ? "" : h("option", { value: "" }, "What does it say?"), ...Object.entries(NEWS).map(([v, t]) => h("option", { value: v, selected: v === e.status }, t)));
+      return h("div.console-row", { style: "flex-wrap:wrap;gap:.5rem;padding:.625rem 1rem" }, h("div.grow", { style: "flex-basis:16rem" }, h("div.lbl.trunc", e.from), h("div.sub", `“${e.quote}” · ${ago(e.at)}`)),
+        e.roles.length > 1 ? role : h("span.sub", e.roles[0].title), st, h("button.rec", { onclick: () => (st.value ? act(e, role.value || e.roles[0].key, st.value) : toast("Pick what the email says first.")) }, "Update"), h("button.ghost", { onclick: () => act(e, null, null) }, "Ignore"));
+    }));
+}
+
+function filters() {
+  const f = state.filters;
+  const upd = (k) => (e) => { f[k] = e.target.value || undefined; state.view = null; render(); };
+  const opt = (v, t, cur) => h("option", { value: v, selected: cur === v }, t);
+  return h("div.toolbar",
+    h("label.search", icon("search"), h("input.input", { placeholder: "Search title, company, notes", value: f.text || "", oninput: (e) => { f.text = e.target.value; renderList(); } })),
+    profiles.length > 1 ? h("select.input.sm", { onchange: upd("profile") }, opt("", "All profiles", f.profile || ""), ...profiles.map((p) => opt(p.id, p.name, f.profile))) : "",
+    h("select.input.sm", { onchange: upd("status") }, opt("", "Any status", f.status || ""), ...STATUSES.map((s) => opt(s, s[0].toUpperCase() + s.slice(1), f.status))),
+    h("select.input.sm", { onchange: upd("workMode") }, opt("", "Any work mode", f.workMode || ""), ...Object.entries(MODE_LABEL).map(([k, v]) => opt(k, v, f.workMode))),
+    h("select.input.sm", { onchange: upd("sponsorship") }, opt("", "Any sponsorship", f.sponsorship || ""), ...Object.entries(SPONS_LABEL).map(([k, v]) => opt(k, v.replace("Sponsorship ", ""), f.sponsorship))),
+    f.country ? h("button.ghost", { title: "Show every country", onclick: () => { f.country = undefined; render(); } }, f.country, icon("x", 12)) : "",
+    resumeSkills.length ? h("input.input.sm", { type: "number", placeholder: "Min fit %", style: "width:6.5rem", value: f.minFit ?? "", onchange: upd("minFit") }) : "",
+    h("input.input.sm", { type: "number", placeholder: "Min score", style: "width:6.5rem", value: f.minScore ?? "", onchange: upd("minScore") }),
+    h("label.row.sub", { style: "cursor:pointer" }, toggle(!!f.showFlagged, (v) => { f.showFlagged = v; state.view = null; render(); }, "Show flagged"), "Flagged"));
+}
+
+function download(name, blob) { const a = h("a", { href: URL.createObjectURL(blob), download: name }); a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+
+const clock = (t) => { const d = new Date(t), today = new Date().toDateString() === d.toDateString();
+  return d.toLocaleString([], today ? { timeStyle: "short" } : { dateStyle: "medium", timeStyle: "short" }); };
+async function runsView() {
+  const runs = await d.getRuns(30);
+  if (!runs.length) return h("div.console", h("div.empty", h("div.lbl", "No runs yet")));
+  return h("div.col", ...runs.map((r, i) => {
+    const e = explainRun(r);
+    const took = r.finishedAt ? Math.max(1, Math.round((Date.parse(r.finishedAt) - Date.parse(r.startedAt)) / 1000)) : 0;
+    const tookTxt = took >= 90 ? `${Math.round(took / 60)} min` : `${took}s`;
+    return h("section.console.in",
+      h("div.console-top", h("span.dot" + (r.status === "running" ? ".on" : r.summary?.failures?.length ? ".warn" : "")),
+        h("div.grow", h("div.lbl", new Date(r.startedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })),
+          h("div.sub", [r.trigger || "manual", r.status === "running" ? "running" : ago(r.finishedAt), e.searches ? `${e.searches} searches` : "", took && r.status !== "running" ? `took ${tookTxt}` : "",
+            e.since ? `roles posted since ${clock(e.since)}` : ""].filter(Boolean).join(" · "))),
+        r.status === "cancelled" ? h("span.chip.faint", "stopped") : r.status === "interrupted" ? h("span.chip.faint", { title: "This run was cut off, for example by tada being reloaded. The next run covers what it missed." }, "interrupted") : "",
+        r.status === "running" ? h("button.rec.stop", { onclick: stopRun }, "Stop") : h("span.chip" + (r.summary?.newJobs ? ".mint" : ""), `${r.summary?.newJobs ?? 0} new`),
+        r.summary?.closed ? h("span.chip.faint", { title: "Roles that were taken down since the last run" }, `${r.summary.closed} closed`) : ""),
+      // a quiet run looks broken unless it says why: it only looks for roles posted since the last run
+      e.quiet && i === 0 ? h("div.console-row", { style: "gap:.75rem;align-items:center" },
+        h("span.sub.grow", `Nothing new. Each run only looks for roles posted since the last one, here since ${clock(e.since)}, and nothing matching was posted in that time.`),
+        h("button.ghost", { onclick: async () => { const r = await send({ type: "runNow", days: 7 }); toast(r?.queued ? "A run is going. The 7-day search starts right after it." : "Searching the last 7 days. Roles appear as they're found."); state.tab = "roles"; render(); } }, icon("refresh", 12), "Search the last 7 days")) : "",
+      ...e.rows.map((p) => h("div.console-row.sub", h("span.grow.trunc", `${SOURCE_LABEL[p.source]}${profiles.length > 1 ? ` · ${p.profileName}` : ""}`),
+        h("span.muted" + (p.note.startsWith("skipped") ? ".warn" : ""), { style: "font-size:12px" }, p.note),
+        h("span.mono", `${p.listings} seen`), h("span.mono", `${p.newJobs} new`), p.failures.length ? h("span.chip.amber", `${p.failures.length} problem${p.failures.length > 1 ? "s" : ""}`) : h("span.chip.mint", "ok"))),
+      ...(r.summary?.failures || []).map((f) => h("div.console-row", h("span.sub.warn", f))));
+  }));
+}
+
+async function stopRun() {
+  if (!confirm("Stop this run? Roles found so far stay, and the next run picks up the rest.")) return;
+  await send({ type: "cancelRun" }); toast("Run stopped"); render();
+}
+
+function setMood(s, newCount) {
+  const running = !!s.active;
+  tada.mood(running ? "searching" : "idle");
+  if (newCount > 0) tada.mood("happy", 2400);
+  wasRunning = running;
+}
+
+function onboarding() {
+  const steps = [
+    ["location", settings.home?.country && settings.home.guessed ? `Confirm where you live (we guessed ${settings.home.country})` : "Tell tada where you live", "settings.html#location"],
+    ["profile", "Check the search profile: roles, locations, salary", "settings.html#profiles"],
+    ["resume", "Add your resume to see how well each role fits", "settings.html#resume"],
+    ["tracker", "Upload your application tracker so tada learns what gets replies", "settings.html#applied"],
+    ["watch", "Star a company you'd love to work at (the star on any role)", null],
+    ["run", "Finish your first run", null],
+  ];
+  if (setup.dismissed || steps.every(([k]) => setup[k])) return "";
+  const done = steps.filter(([k]) => setup[k]).length;
+  return h("section.console.in", h("div.console-top", { style: "padding:.875rem 1rem" },
+      h("div.grow", h("div.lbl", "Get tada ready"), h("div.sub", `${done} of ${steps.length} done. Each one makes the matches better.`)),
+      h("button.ghost", { onclick: async () => { await d.setMeta("onboardingDismissed", true); setup.dismissed = true; render(); } }, "Hide")),
+    h("div.steps", { style: "padding:0 1rem .75rem" }, ...steps.map(([k, t, href]) => h("div.step" + (setup[k] ? ".done" : ""),
+      h("span.tick", setup[k] ? icon("check") : ""), href && !setup[k] ? h("a.link", { href }, t) : h("span.t", t)))));
+}
+
+const KEYS = [["j", "k", "move"], ["enter", "details"], ["o", "open"], ["s", "shortlist"], ["a", "applied"], ["x", "skip"], ["f", "followed up"], ["w", "watch company"], ["l", "more like this"], ["/", "search"]];
+function keyHints() {
+  return h("div.keys", ...KEYS.map((k) => h("span", ...k.slice(0, -1).map((x) => h("span.kbd", x)), k.at(-1))), h("button.link", { onclick: tour }, "Show me around"));
+}
+
+async function tour() {
+  state.tab = "roles";
+  if (!jobs.length) { demo = DEMO(); await load(); }
+  await render();
+  if (!listEl.list.length) { state.view = "Everything"; state.filters = savedView("Everything"); await render(); }
+  if (!listEl.list.length) { toast("No roles to show yet. Try again once a run has found some."); return; }
+  const key = (listEl.list.find((j) => j.status === "new") || listEl.list[0]).key;
+  const job = () => jobs.find((j) => j.key === key) || {};
+  const row = () => [...document.querySelectorAll(".role")].find((r) => r.dataset.key === key) || null;
+  const inRow = (sel) => () => row()?.querySelector(sel) || null;
+  state.open.delete(key); renderList();
+  const status0 = job().status, watched0 = isWatched(job(), settings.watchlist); state.demoStar = false;
+  const times = settings.schedule?.times || ["12:00", "20:00"];
+  startTour([
+    { target: row, title: "This is a match", text: "The number is how well it fits you. Click the role to see how it was worked out.", done: () => state.open.has(key) },
+    { target: () => document.querySelector(".detail .why"), title: "Every point has a reason", text: "Title, visa, remote, salary: each line shows the words in the job ad it came from. Don't agree? Change the points in Settings.", enter: () => { if (!state.open.has(key)) { state.open.add(key); renderList(); } } },
+    { target: inRow("select.pill"), title: "Shortlist the ones you like", text: "Set this one to Shortlisted. tada learns from it and ranks similar roles higher.", done: () => job().status !== status0, enter: () => { state.open.delete(key); renderList(); } },
+    { target: inRow(".star"), title: "Love the company?", text: "Star it, and you'll get a notification the moment it posts a role that suits you.", done: () => state.demoStar || isWatched(job(), settings.watchlist) !== watched0 },
+    { target: inRow("a.t"), title: "Applying is quicker", text: "Click a title to open the listing. On most application forms a “Fill with tada” button types your details for you. You check it and submit; tada marks it applied." },
+    { target: () => document.querySelector("header .seg button:last-child"), title: "It keeps looking for you", text: `${settings.schedule?.paused ? "Turn the schedule on in Settings and tada searches by itself" : `tada searches by itself at ${times.join(" and ")} while Chrome is open`}. Runs shows what each search did. Roles that get taken down are hidden, so your list stays live. Tip: pin tada from Chrome's puzzle-piece menu.` },
+  ], async (finished) => {
+    if (demo) { demo = null; state.open.clear(); await load(); await render(); }
+    if (finished) { tada.mood("happy", 2400); toast("You're set."); }
+  });
+}
+document.addEventListener("keydown", (e) => {
+  if (state.tab !== "roles" || e.metaKey || e.ctrlKey || e.altKey || e.target.closest("input,select,textarea") || document.querySelector(".drawer.open")) return;
+  const list = listEl?.list || [];
+  if (e.key === "/") { e.preventDefault(); document.querySelector(".search input")?.focus(); return; }
+  if (!list.length) return;
+  let i = list.findIndex((j) => j.key === state.focus);
+  const j = list[i];
+  const move = (n) => { i = Math.max(0, Math.min(list.length - 1, (i < 0 ? -1 : i) + n)); state.focus = list[i].key; renderList(); document.querySelector(".role.focus")?.scrollIntoView({ block: "nearest" }); };
+  switch (e.key) {
+    case "j": case "ArrowDown": e.preventDefault(); return move(1);
+    case "k": case "ArrowUp": e.preventDefault(); return move(-1);
+    case "Enter": if (j) { state.open.has(j.key) ? state.open.delete(j.key) : state.open.add(j.key); renderList(); } return;
+    case "o": if (j) openRole(j); return;
+    case "s": if (j) { setStatus(j, "shortlisted"); toast(`Shortlisted ${j.title}`); } return;
+    case "a": if (j) { setStatus(j, "applied"); toast(`Marked applied: ${j.title}`); } return;
+    case "x": if (j) { const next = list[i + 1] || list[i - 1]; setStatus(j, "skip"); state.focus = next?.key; toast(`Skipped ${j.title}`); } return;
+    case "f": if (j && j.status === "applied") followedUp(j); return;
+    case "w": if (j) toggleWatch(j); return;
+    case "l": if (j) moreLikeThis(j); return;
+  }
+});
+
+const pctTxt = (x) => `${Math.round(x * 100)}%`;
+function groupTable(title, groups, overall, note) {
+  if (!groups.length) return "";
+  return h("section.console.in", h("div.console-top", h("div.grow", h("div.lbl", title), note ? h("div.sub", note) : "")),
+    ...groups.slice(0, 10).map((g) => h("div.console-row", { style: "display:grid;grid-template-columns:minmax(0,1.3fr) 4rem 1fr 5.5rem;gap:.75rem" },
+      h("span.trunc", { style: "font-size:13px" }, g.key), h("span.mono.muted", `${g.pos}/${g.n}`),
+      h("div.bar", { title: `${pctTxt(g.rate)} got a reply or interview` }, h("i", { style: `width:${Math.round(g.rate * 100)}%;background:rgb(var(--${!g.enough ? "faint" : g.rate >= 1.5 * overall ? "mint" : g.rate === 0 ? "ember" : "amber"}))` })),
+      h("span.mono" + (g.enough ? "" : ".faint"), g.enough ? pctTxt(g.rate) : "too few"))));
+}
+
+function routeCard(r) {
+  if (!r.total && !r.waiting) return "";
+  const show = (key) => { state.tab = "roles"; state.view = null; state.filters = key === "Remote" ? { minScore: 5, open: true, remote: true } : { minScore: 5, open: true, country: key }; render(); };
+  const more = [r.waiting ? `${r.waiting} sent in the last two weeks aren't counted yet.` : "", r.unplaced ? `${r.unplaced} have no location, so they're left out. A Country or Location column in your tracker fixes that.` : ""].filter(Boolean).join(" ");
+  return h("section.console.in", h("div.console-top", { style: "padding:.875rem 1rem" }, h("div.grow", h("div.sub", "Your best route"), h("div.h-sec" + (r.state === "winner" ? ".ok" : ""), { style: "line-height:1.35;margin-top:.125rem" }, r.text), more ? h("div.sub", { style: "margin-top:.25rem" }, more) : "")),
+    ...r.routes.slice(0, 8).map((g) => h("div.console-row", { style: "display:grid;grid-template-columns:minmax(0,1.3fr) 4rem 1fr 5.5rem 7.5rem;gap:.75rem" },
+      h("span.trunc", { style: "font-size:13px" }, g.key), h("span.mono.muted", `${g.pos}/${g.n}`),
+      h("div.bar", h("i", { style: `width:${Math.round(g.rate * 100)}%;background:rgb(var(--${!g.enough ? "faint" : r.state === "winner" && g.key === r.best.key ? "mint" : "amber"}))` })),
+      h("span.mono" + (g.enough ? "" : ".faint"), g.enough ? pctTxt(g.rate) : "too few"),
+      g.open ? h("button.ghost", { style: "justify-self:end;height:1.625rem", onclick: () => show(g.key) }, `${g.open} open`) : h("span"))));
+}
+
+async function insightsView() {
+  const applied = await d.getApplied();
+  const profile = profiles.find((p) => p.active) || profiles[0];
+  const a = autopsy(applied, jobs, profile);
+  const rt = companyReplyTimes(jobs);
+  const gaps = skillGaps(jobs, resumeSkills);
+  const tiles = [["Applications", a.total, ""], ["Replies or interviews", a.positives, "ok"], ["Reply rate", a.total ? pctTxt(a.rate) : "–", ""]];
+  return h("div.col", { style: "gap:.75rem" },
+    h("div.row", { style: "gap:.5rem" }, ...tiles.map(([l, v, tone]) => h("div.tile.grow", h("div.mono" + (tone ? "." + tone : ""), { style: "font-size:22px;font-weight:600" }, String(v)), h("div.sub", l)))),
+    a.total ? "" : h("div.banner", "No applications yet. Upload your tracker in Settings, or mark roles Applied as you go, and this fills in."),
+    routeCard(bestRoute(applied, jobs, settings.home)),
+    ...a.advice.map((t) => h("div.banner.warn", t)),
+    h("div.sub", "Groups with fewer than 15 applications are shown but not judged. Green is at least 1.5 times your overall rate."),
+    groupTable("By kind of title", a.byTitle, a.rate, "Your tracker plus roles you applied to from tada"),
+    groupTable("By how fast you applied", a.bySpeed, a.rate, "Days from posting to applying, roles applied to from tada"),
+    groupTable("By source", a.bySource, a.rate),
+    rt.replied.length || rt.silent.length ? h("section.console.in", h("div.console-top", h("div.grow", h("div.lbl", "How fast companies reply"), h("div.sub", "Days from applying to the first reply or rejection"))),
+      ...rt.replied.slice(0, 10).map((x) => h("div.console-row", h("span.grow", { style: "font-size:13px" }, x.company), h("span.mono", `${x.medianDays} days`), h("span.sub", `${x.n} application${x.n > 1 ? "s" : ""}`))),
+      ...rt.silent.slice(0, 10).map((x) => h("div.console-row", h("span.grow", { style: "font-size:13px" }, x.company, h("span.sub", ` · ${x.title}`)), h("span.chip.faint", `no reply in ${x.days} days`)))) : "",
+    h("section.console.in", h("div.console-top", h("div.grow", h("div.lbl", "Skills that would open up more of your matches"),
+        h("div.sub", gaps.roles ? `Across ${gaps.roles} current matches whose description tada read${resumeSkills.length ? "" : ". Add your resume in Settings to see which ones you're missing."}` : "Appears once tada has read some job descriptions."))),
+      ...(resumeSkills.length ? gaps.missing : gaps.missing.concat(gaps.have)).slice(0, 12).map((x) => h("div.console-row", { style: "display:grid;grid-template-columns:minmax(0,1fr) 1fr 6rem;gap:.75rem" },
+        h("span", { style: "font-size:13px" }, x.skill), h("div.bar", h("i", { style: `width:${x.pct}%;background:rgb(var(--amber))` })), h("span.mono.muted", `${x.pct}% · ${x.count}`))),
+      resumeSkills.length && gaps.have.length ? h("div.console-row", h("span.sub", "Already on your resume: ", gaps.have.slice(0, 12).map((x) => x.skill).join(", "))) : ""));
+}
+
+async function render() {
+  const s = await send({ type: "getStatus" }).catch(() => ({}));
+  setMood(s, 0);
+  countEl = h("span.sub");
+  listEl = h("div.roles");
+  app.replaceChildren(
+    h("header.hdr.page", { style: "padding-top:1rem;padding-bottom:1rem" },
+      tada, h("span.wordmark", "tada"), h("span", { style: "width:.75rem" }),
+      seg([["roles", "Roles"], ["insights", "Insights"], ["runs", "Runs"]], state.tab, (v) => { state.tab = v; render(); }),
+      h("div.grow"),
+      s.active ? h("span.row.sub", h("span.dot.on"), `Searching · ${s.queued} steps left`) : "",
+      s.active ? h("button.rec.stop", { onclick: stopRun }, h("span", { style: "width:8px;height:8px;border-radius:2px;background:currentColor" }), "Stop") : "",
+      sheetUrl ? h("a.ghost", { href: sheetUrl, target: "_blank", rel: "noopener noreferrer" }, icon("sheet"), "Sheet") : "",
+      s.active ? "" : h("button.rec", { onclick: async () => { const r = await send({ type: "runNow" }); toast(r?.running ? "Already searching." : "Searching. New roles appear here as they're found."); render(); } }, icon("play", 12), "Run"),
+      themeButton(), h("a.icon-btn", { href: "settings.html", title: "Settings", "aria-label": "Settings" }, icon("gear"))),
+    h("main.page.col", { style: "gap:.75rem" },
+      state.tab === "runs" ? await runsView() : state.tab === "insights" ? await insightsView() : [
+        onboarding(), mailCard(),
+        hscroll(seg(SAVED_VIEWS.map((v) => [v.name, v.name]), state.view, (v) => { state.view = v; state.filters = savedView(v); render(); }, ".scroll")),
+        filters(),
+        h("div.row", countEl, h("div.grow"),
+          h("label.row.sub", "Sort", h("select.input.sm", { onchange: (e) => { state.sort = e.target.value; try { localStorage.setItem("jf.sort", state.sort); } catch {} renderList(); } },
+            ...SORTS.filter(([k]) => k !== "fit" || resumeSkills.length).map(([k, t]) => h("option", { value: k, selected: state.sort === k }, t)))),
+          h("button.ghost", { onclick: () => download("tada.csv", new Blob([toCsv(listEl.list)], { type: "text/csv" })) }, icon("down"), "CSV"),
+          h("button.ghost", { onclick: () => { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(exportRows(listEl.list)), "Results");
+            download("tada.xlsx", new Blob([XLSX.write(wb, { type: "array", bookType: "xlsx" })])); } }, icon("down"), "Excel")),
+        h("section.console", listEl), keyHints()]),
+  );
+  if (state.tab === "roles") renderList();
+}
+
+(async () => {
+  await load();
+  if (needsWelcome({ welcomed: await d.getMeta("welcomed"), runs: (await d.getRuns(1)).length, reviewed: await d.getMeta("profileReviewed") })) { location.replace("welcome.html"); return; }
+  const wantsTour = location.hash === "#tour";
+  if (wantsTour) history.replaceState(null, "", location.pathname);
+  lastVisit = (await d.getMeta("lastVisit")) || "1970-01-01";
+  const VIEW_HASH = { "#new": "New since last visit", "#watchlist": "Watchlist", "#followup": "Follow up", "#like": "Like your picks" };
+  if (VIEW_HASH[location.hash]) { state.view = VIEW_HASH[location.hash]; state.filters = savedView(state.view); history.replaceState(null, "", location.pathname); }
+  await d.setMeta("lastVisit", new Date().toISOString());
+  await render();
+  if (wantsTour) tour();
+  // refresh while a run is going, and when statuses change elsewhere (auto-applied, sheet sync)
+  setInterval(async () => {
+    if (document.hidden || document.activeElement?.matches("textarea,input,select")) return;
+    const sig = () => mailLog.filter((e) => e.pending).length + jobs.map((j) => j.status + j.score + (j.closedAt || "")).join();
+    const before = sig(), count = jobs.length;
+    const s = await send({ type: "getStatus" }).catch(() => ({}));
+    const flipped = !!s.active !== wasRunning;
+    await load();
+    setMood(s, jobs.length - count);
+    if (flipped) render();
+    else if (sig() !== before) { state.tab === "roles" ? renderList() : render(); }
+  }, 5000);
+  document.addEventListener("visibilitychange", async () => { if (!document.hidden) { await load(); state.tab === "roles" ? renderList() : render(); } });
+})().catch((e) => app.replaceChildren(h("div.banner.err", { style: "margin:1rem" }, String(e.message || e))));

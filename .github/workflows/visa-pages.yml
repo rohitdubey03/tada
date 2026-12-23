@@ -1,0 +1,25 @@
+# Rebuilds the public visa pages twice a day and publishes them on GitHub Pages.
+# Needs: a public repository, and Settings > Pages > Source set to "GitHub Actions".
+name: visa pages
+on:
+  schedule: [{ cron: "17 4,15 * * *" }]
+  workflow_dispatch:
+permissions: { contents: read, pages: write, id-token: write }
+concurrency: { group: pages, cancel-in-progress: false }
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: { name: github-pages, url: "${{ steps.deploy.outputs.page_url }}" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - id: pages
+        uses: actions/configure-pages@v5
+      - run: node site/build.mjs
+        env: { SITE_URL: "${{ steps.pages.outputs.base_url }}" }
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: site/dist }
+      - id: deploy
+        uses: actions/deploy-pages@v4

@@ -1,0 +1,5 @@
+{"hits":[
+{"objectID":"50741134","parent_id":50716606,"story_id":50716606,"created_at_i":1797800000,"author":"a","comment_text":"Monzo | Senior Product Analyst, Lead Data Analyst | London (Onsite) | VISA | £70-90k | <a href=\"https:&#x2F;&#x2F;monzo.com&#x2F;careers\">monzo.com&#x2F;careers</a><p>We use SQL and Looker. We sponsor visas."},
+{"objectID":"50741135","parent_id":50716606,"story_id":50716606,"created_at_i":1797800000,"author":"b","comment_text":"Acme | Senior Backend Engineer | SF | No visa sponsorship<p>Go, Postgres"},
+{"objectID":"50741136","parent_id":50741134,"story_id":50716606,"created_at_i":1797800000,"author":"c","comment_text":"Is the product analyst role open to remote?"},
+{"objectID":"50741137","parent_id":50716606,"story_id":50716606,"created_at_i":1797800000,"author":"d","comment_text":"Ramp | REMOTE (US or EU) | Fraud Analyst<p>Fight payments fraud with SQL and Python."}],"nbHits":4}

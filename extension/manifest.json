@@ -1,0 +1,125 @@
+{
+  "manifest_version": 3,
+  "name": "tada",
+  "version": "0.12.0",
+  "description": "tada finds jobs that fit you, scores them and tracks your applications.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3ZwN6uBsHTqdrcixLvzPmPHOrOCXlQ09kuAGwBlyf4Lo/SM5CdCCnp2/J52mH4B/VCIM7EUzE3DpK197l5lbFtPL/iEXeJ0MgoJ6442LazDhxNqtIw97gbSoyuyreD2Fe0+OjYwaGoQ7H7R6AFJXY50wUaRwKtXf/QyqmswBNgc7ACOf9Fh4n+OVn5yIPeJ96TS0XsYdnvUDavjP5rWoedGXrZEF20NBqauYvBshGj1sUBzGXc2JSVWvA7DS5WyCv9kfTWJjUeytm1sFpkJ6DDEb4Qy1eIdfLheJ9rFh1tBF8Piri3NPMgwHaVVHNvmu0cZ8iDiRquNGqSvuo2HIEwIDAQAB",
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_popup": "ui/popup.html",
+    "default_title": "tada",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png"
+    }
+  },
+  "options_page": "ui/settings.html",
+  "icons": {
+    "16": "icons/16.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  },
+  "permissions": [
+    "alarms",
+    "storage",
+    "unlimitedStorage",
+    "notifications",
+    "identity",
+    "scripting",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "https://www.linkedin.com/*",
+    "https://boards-api.greenhouse.io/*",
+    "https://api.ashbyhq.com/*",
+    "https://api.lever.co/*",
+    "https://apply.workable.com/*",
+    "https://jobs.workable.com/*",
+    "https://www.remoterocketship.com/*",
+    "https://sheets.googleapis.com/*",
+    "https://www.googleapis.com/*",
+    "https://remotive.com/*",
+    "https://himalayas.app/*",
+    "https://remoteok.com/*",
+    "https://jobicy.com/*",
+    "https://www.arbeitnow.com/*",
+    "https://weworkremotely.com/*",
+    "https://www.workingnomads.com/*",
+    "https://hn.algolia.com/*",
+    "https://relocate.me/*",
+    "https://www.gov.uk/*",
+    "https://assets.publishing.service.gov.uk/*",
+    "https://ind.nl/*",
+    "https://www.uscis.gov/*",
+    "https://api.telegram.org/*",
+    "https://api.callmebot.com/*"
+  ],
+  "oauth2": {
+    "client_id": "REPLACE_WITH_CLIENT_ID.apps.googleusercontent.com",
+    "scopes": [
+      "https://www.googleapis.com/auth/drive.file"
+    ]
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'self'"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.greenhouse.io/*",
+        "https://*.lever.co/*",
+        "https://*.ashbyhq.com/*",
+        "https://*.workable.com/*",
+        "https://*.myworkdayjobs.com/*",
+        "https://*.smartrecruiters.com/*",
+        "https://*.icims.com/*",
+        "https://*.bamboohr.com/*",
+        "https://*.recruitee.com/*",
+        "https://*.personio.de/*",
+        "https://*.personio.com/*",
+        "https://*.teamtailor.com/*",
+        "https://www.linkedin.com/jobs/*"
+      ],
+      "js": [
+        "content/applied-watch.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "https://*.greenhouse.io/*",
+        "https://*.lever.co/*",
+        "https://*.ashbyhq.com/*",
+        "https://*.workable.com/*",
+        "https://*.smartrecruiters.com/*",
+        "https://*.bamboohr.com/*",
+        "https://*.recruitee.com/*",
+        "https://*.personio.de/*",
+        "https://*.personio.com/*",
+        "https://*.teamtailor.com/*"
+      ],
+      "js": [
+        "content/autofill.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "icons/32.png"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
+  ],
+  "optional_host_permissions": [
+    "https://mail.google.com/*"
+  ]
+}
