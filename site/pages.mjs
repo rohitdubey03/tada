@@ -2,25 +2,10 @@
 import { countryIn } from "../extension/src/core/places.js";
 import { matchCompany, REGISTERS } from "../extension/src/core/sponsors.js";
 import { payCheck, CHECKED } from "../extension/src/core/visa.js";
+import { COUNTRIES, FAMILIES, sponsorOf } from "../extension/src/core/visalist.js";
 import { analyze } from "../extension/src/core/analyze.js";
 
-export const COUNTRIES = {
-  "united-kingdom": { name: "United Kingdom", the: "the UK", register: "uk", visa: "Skilled Worker visa", limits: "https://www.gov.uk/skilled-worker-visa/your-job" },
-  netherlands: { name: "Netherlands", the: "the Netherlands", register: "nl", visa: "highly skilled migrant permit", limits: "https://ind.nl/en/required-amounts-income-requirements" },
-  germany: { name: "Germany", the: "Germany", register: null, visa: "EU Blue Card", limits: "https://www.make-it-in-germany.com/en/visa-residence/types/eu-blue-card" },
-};
-export const FAMILIES = [
-  ["data-analyst", "Data analyst", /\b(data|bi|business intelligence|insights?|analytics) analyst\b|\banalytics engineer\b/i],
-  ["product-analyst", "Product analyst", /\bproduct (data )?analyst\b|\bgrowth analyst\b/i],
-  ["risk-fraud-analyst", "Risk and fraud", /\b(fraud|risk|credit|aml|compliance)\b/i],
-  ["data-scientist", "Data scientist", /\bdata scientist\b|\bdata science\b/i],
-  ["data-engineer", "Data engineer", /\bdata (platform )?engineer\b/i],
-  ["machine-learning", "Machine learning", /\b(machine learning|ml|ai) (engineer|scientist|researcher)\b|\bresearch scientist\b/i],
-  ["software-engineer", "Software engineer", /\b(software|backend|back-end|frontend|front-end|full[- ]?stack|ios|android|mobile|web|platform|devops|site reliability) (engineer|developer)\b/i],
-  ["product-manager", "Product manager", /\bproduct (manager|owner)\b/i],
-  ["designer", "Designer", /\b(product|ux|ui|brand|visual) designer\b/i],
-  ["finance", "Finance", /\b(finance|financial|treasury|accounting|accountant|fp&a)\b/i],
-];
+export { COUNTRIES, FAMILIES };
 const OTHER = /\b(account (executive|manager|director)|sales|counsel|lawyer|legal|solutions? architect|business development|recruiter|talent|marketing|customer success|sdr|bdr)\b/i;
 const NOT_A_JOB = /\b(talent (pool|community)|expression of interest|interest form|future opening|future opportunit|speculative|evergreen|join our)/i;
 export const familyOf = (title) => OTHER.test(title) || NOT_A_JOB.test(title) ? null : FAMILIES.find(([, , re]) => re.test(title))?.[0] || null;
@@ -39,13 +24,12 @@ export function visaRoles(listings, indexes, now) {
     if (reg && (!m || m.others > 0)) continue;                         // not on the register, or could be several firms
     if (!reg && pay.verdict === "unstated") continue;                  // Germany has no register, so pay is the only evidence
     seen.add(l.url);
-    out.push({ title: l.title, company: l.company, location: l.location, url: l.url, posted: l.postedDate || null, country: slug, family, need: pay.need, year: pay.year,
+    out.push({ source: l.source, sourceId: l.sourceId, title: l.title, company: l.company, location: l.location, url: l.url, posted: l.postedDate || null, country: slug, family, need: pay.need, year: pay.year,
       pay: analysis.salary?.text || null, group: m?.how === "starts" ? "check" : pay.verdict === "unstated" ? "unstated" : pay.verdict, registered: m?.name || null });
   }
   return out.sort((a, b) => (b.posted || "").localeCompare(a.posted || ""));
 }
 
-const sponsorOf = (r) => (r.group === "check" ? "check" : r.registered ? "yes" : "none");
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 const day = (d) => new Date(d).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;

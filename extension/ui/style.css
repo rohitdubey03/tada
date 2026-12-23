@@ -184,6 +184,8 @@ select.pill.faint { color: rgb(var(--muted)); }
 .snav a:hover { color: rgb(var(--fg)); background: rgb(var(--fg) / .05); }
 .ssec { display: grid; gap: .5rem; scroll-margin-top: 1rem; margin-bottom: 1.75rem; }
 .ssec > .sub { margin-top: -.25rem; }
+.role.visa-role { grid-template-columns: auto minmax(0, 1fr) auto auto 6rem; cursor: default; } .visa-role > :last-child { justify-self: end; }
+@media (max-width: 860px) { .role.visa-role { grid-template-columns: auto minmax(0, 1fr) auto; } }
 .plist .role { grid-template-columns: minmax(0, 1fr) auto; cursor: default; }
 @media (max-width: 760px) { .settings { grid-template-columns: 1fr; } .snav { display: none; } }
 .detail > .col { align-content: start; }
@@ -267,3 +269,5 @@ select.pill.faint { color: rgb(var(--muted)); }
 .visa { display: grid; gap: .375rem; padding: .75rem .875rem; border-radius: 14px; background: rgb(var(--fg) / .04); box-shadow: inset 0 0 0 1px rgb(var(--hair) / .06); }
 .vrow { display: grid; grid-template-columns: .5rem 4.75rem minmax(0, 1fr); gap: .5rem; align-items: baseline; }
 .vdot { width: .5rem; height: .5rem; border-radius: 99px; background: rgb(var(--faint)); } .vdot.ok { background: rgb(var(--mint)); } .vdot.warn { background: rgb(var(--amber)); } .vdot.bad { background: rgb(var(--ember)); }
+
+@media (max-width: 640px) { .hdr.top { flex-wrap: wrap; } .hdr.top > .seg { order: 9; flex: 1 1 100%; } .hdr.top > .seg > button { flex: 1; } }

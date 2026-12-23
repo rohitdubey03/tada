@@ -16,6 +16,8 @@ import * as XLSX from "../vendor/xlsx.mjs";
 import { startTour } from "./tour.js";
 import { needsWelcome } from "../src/core/welcome.js";
 import { hideClosed } from "../src/core/closed.js";
+import { loadVisaList, visaRolesFor, filterVisa, saveVisaRole, sponsorOf, COUNTRIES, FAMILIES } from "../src/core/visalist.js";
+import { getSettings } from "../src/run/orchestrator.js";
 import { mascot } from "./mascot.js";
 const tada = mascot("idle", 38);
 let wasRunning = false;
@@ -417,15 +419,52 @@ async function insightsView() {
       resumeSkills.length && gaps.have.length ? h("div.console-row", h("span.sub", "Already on your resume: ", gaps.have.slice(0, 12).map((x) => x.skill).join(", "))) : ""));
 }
 
+// ---- Visa roles: the shared list, whatever your search says ----
+const VISA_NOTE = { clears: ["pay clears the limit", ".mint"], partly: ["top of the pay range clears the limit", ".amber"], unstated: ["pay not stated", ".faint"], check: ["check the company name", ".amber"] };
+const vf = {};
+async function visaView() {
+  const list = await loadVisaList(d, (u, o) => fetch(u, o)), all = visaRolesFor(list, { home: settings.home, profiles, jobs });
+  if (!list.roles.length) return h("section.console", h("div.empty", mascot("sleepy", 84), h("div.lbl", "Couldn't load the visa list"), h("div.sub", "Check your connection, then try again."), h("button.ghost", { onclick: render }, "Try again")));
+  const box = h("div.roles"), n = h("span.sub"), bar = h("div.toolbar");
+  const pick = (k, any, opts) => {
+    const c = (v) => filterVisa(all, { ...vf, [k]: v }).length;
+    return h("select.input.sm", { "aria-label": any, onchange: (e) => { vf[k] = e.target.value || undefined; draw(); } }, h("option", { value: "" }, any), ...opts.filter(([v]) => all.some((r) => ({ country: r.country, family: r.family, sponsor: sponsorOf(r) })[k] === v)).map(([v, t]) => h("option", { value: v, selected: vf[k] === v }, `${t} (${c(v)})`)));
+  };
+  const plain = (k, any, opts) => h("select.input.sm", { "aria-label": any, onchange: (e) => { vf[k] = e.target.value || undefined; draw(); } }, h("option", { value: "" }, any), ...opts.map(([v, t]) => h("option", { value: v, selected: vf[k] === v }, t)));
+  const search = h("label.search", icon("search"), h("input.input", { placeholder: "Search title, company, city", value: vf.q || "", oninput: (e) => { vf.q = e.target.value; rows(); } }));
+  const rows = () => {
+    const show = filterVisa(all, vf);
+    n.textContent = `${show.length} of ${all.length} roles${list.updated ? ` · updated ${ago(list.updated)}` : ""}${list.failed ? " · couldn't refresh, showing the last copy" : ""}`;
+    box.replaceChildren(...(show.length ? show.map(visaRow) : [h("div.empty", h("div.lbl", all.length ? "Nothing matches these filters" : "No roles here for you"), h("div.sub", all.length ? "Try fewer filters." : "You don't need a visa for the countries on this list."))]));
+  };
+  const draw = () => {
+    bar.replaceChildren(search, pick("country", "Any country", Object.entries(COUNTRIES).map(([k, c]) => [k, c.name])), pick("family", "Any job type", FAMILIES), pick("sponsor", "Any sponsor", [["yes", "Confirmed sponsor"], ["check", "Name match only"], ["none", "No sponsor list"]]),
+      plain("pay", "Any pay", [["yes", "Pay stated"]]), plain("days", "Any date", [["1", "Last 24 hours"], ["7", "Last 7 days"], ["30", "Last 30 days"]]));
+    rows();
+  };
+  draw();
+  return h("div.col", { style: "gap:.75rem" }, h("div.sub", "Open roles checked against official sponsor registers and visa pay limits, beyond your own search. Being on a register means a company can sponsor, so ask about the role before you apply."), bar, n, h("section.console", box));
+}
+function visaRow(r) {
+  const [note, tone] = VISA_NOTE[r.group] || ["", ".faint"];
+  const save = async (e) => { e.target.disabled = true; await saveVisaRole(d, r, { settings: await getSettings(d), profiles }); await rescorePersonal(d); await load(); toast("Shortlisted. It's in Roles now."); render(); };
+  return h("div.role.visa-role", companyLogo(r.company), h("div", { style: "min-width:0" },
+      h("div.row", h("a.t.trunc", { href: r.url, target: "_blank", rel: "noopener noreferrer", title: `Opens ${hostOf(r.url)}`, onclick: (e) => { if (r.job) { e.preventDefault(); openRole(r.job); } } }, r.title), r.match ? h("span.chip.mint", { title: "Matches your search keywords" }, "your search") : ""),
+      h("div.sub.trunc", [r.company, r.location, r.posted ? ago(`${r.posted}T12:00:00Z`) : ""].filter(Boolean).join(" · ")),
+      r.registered ? h("div.sub.trunc.faint", `${r.group === "check" ? "Name looks like" : "On the register as"} “${r.registered}”`) : ""),
+    h("span.mono.muted.hide-sm", r.pay), h("span.chip.hide-sm" + tone, note),
+    r.job ? h("span.chip.faint", { title: "Already in your roles" }, r.job.status) : h("button.ghost", { title: "Add to your roles as shortlisted", onclick: save }, icon("star", 13), "Save"));
+}
+
 async function render() {
   const s = await send({ type: "getStatus" }).catch(() => ({}));
   setMood(s, 0);
   countEl = h("span.sub");
   listEl = h("div.roles");
   app.replaceChildren(
-    h("header.hdr.page", { style: "padding-top:1rem;padding-bottom:1rem" },
+    h("header.hdr.page.top", { style: "padding-top:1rem;padding-bottom:1rem" },
       tada, h("span.wordmark", "tada"), h("span", { style: "width:.75rem" }),
-      seg([["roles", "Roles"], ["insights", "Insights"], ["runs", "Runs"]], state.tab, (v) => { state.tab = v; render(); }),
+      seg([["roles", "Roles"], ["visa", "Visa roles"], ["insights", "Insights"], ["runs", "Runs"]], state.tab, (v) => { state.tab = v; render(); }),
       h("div.grow"),
       s.active ? h("span.row.sub", h("span.dot.on"), `Searching · ${s.queued} steps left`) : "",
       s.active ? h("button.rec.stop", { onclick: stopRun }, h("span", { style: "width:8px;height:8px;border-radius:2px;background:currentColor" }), "Stop") : "",
@@ -433,7 +472,7 @@ async function render() {
       s.active ? "" : h("button.rec", { onclick: async () => { const r = await send({ type: "runNow" }); toast(r?.running ? "Already searching." : "Searching. New roles appear here as they're found."); render(); } }, icon("play", 12), "Run"),
       themeButton(), h("a.icon-btn", { href: "settings.html", title: "Settings", "aria-label": "Settings" }, icon("gear"))),
     h("main.page.col", { style: "gap:.75rem" },
-      state.tab === "runs" ? await runsView() : state.tab === "insights" ? await insightsView() : [
+      state.tab === "visa" ? await visaView() : state.tab === "runs" ? await runsView() : state.tab === "insights" ? await insightsView() : [
         onboarding(), mailCard(),
         hscroll(seg(SAVED_VIEWS.map((v) => [v.name, v.name]), state.view, (v) => { state.view = v; state.filters = savedView(v); render(); }, ".scroll")),
         filters(),
@@ -469,7 +508,7 @@ async function render() {
     await load();
     setMood(s, jobs.length - count);
     if (flipped) render();
-    else if (sig() !== before) { state.tab === "roles" ? renderList() : render(); }
+    else if (sig() !== before && state.tab !== "visa") { state.tab === "roles" ? renderList() : render(); }
   }, 5000);
-  document.addEventListener("visibilitychange", async () => { if (!document.hidden) { await load(); state.tab === "roles" ? renderList() : render(); } });
+  document.addEventListener("visibilitychange", async () => { if (!document.hidden) { await load(); state.tab === "roles" ? renderList() : state.tab === "visa" ? null : render(); } });
 })().catch((e) => app.replaceChildren(h("div.banner.err", { style: "margin:1rem" }, String(e.message || e))));

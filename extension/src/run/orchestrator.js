@@ -127,7 +127,7 @@ async function processItem(db, deps, run, item, settings, boards) {
     const existing = await db.getJob(key2);
     const known = await db.getListing(listingId(l));
     let scored;
-    if (known && existing) {
+    if (known && existing && !known.thin) {
       scored = { total: existing.score, breakdown: existing.breakdown, hardFail: existing.hardFail, analysis: existing.analysis };
     } else {
       let desc = l.description || "";
@@ -139,7 +139,7 @@ async function processItem(db, deps, run, item, settings, boards) {
       if (desc) { analysis.skills = extractSkills(`${l.title}\n${desc}`, settings.extraSkills || []); analysis.terms = topTerms(`${l.title}\n${desc}`); }
       scored = { ...scoreJob({ title: l.title, description: desc }, analysis, profile, match, settings.weights), analysis };
     }
-    if (!(known && existing)) {
+    if (!(known && existing && !known.thin)) {
       deps._stats[profile.id] ||= historyStats(applied, profile);
       const p = applyPersonal({ key: key2, company: l.company, title: l.title, location: l.location, score: scored.total, breakdown: scored.breakdown, analysis: scored.analysis }, { stats: deps._stats[profile.id], watchlist: settings.watchlist || [], profile, sponsors: deps._sponsors, home: settings.home, age: settings.visaAge, now, likes: deps._likes }, settings.weights);
       scored = { ...scored, total: p.score, breakdown: p.breakdown };
