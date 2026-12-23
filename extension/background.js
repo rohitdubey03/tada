@@ -4,7 +4,7 @@ import { createHttp } from "./src/sources/http.js";
 import { SOURCES } from "./src/sources/index.js";
 import { tick, getSettings, cancelRun, requestRun, takePendingRun } from "./src/run/orchestrator.js";
 import { nextRunTimes, missedRun } from "./src/run/schedule.js";
-import { SEED_BOARDS } from "./src/core/seed_boards.js";
+import { updateBoards } from "./src/run/boardlist.js";
 import { starterFor } from "./src/core/defaults.js";
 import { guessCountry, countryIn } from "./src/core/places.js";
 import { validateProfile } from "./src/core/profile.js";
@@ -46,7 +46,7 @@ async function firstRunSetup() {
     const r = validateProfile(starterFor(home));
     if (r.ok) await d.putProfile({ ...r.profile, active: true });
   }
-  if ((await d.getBoards()).length === 0) await d.replaceBoards(SEED_BOARDS);
+  await updateBoards(d);
 }
 
 // installed but never set up: don't search with the starter profile

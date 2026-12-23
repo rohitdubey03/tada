@@ -119,12 +119,19 @@ export function guessCountry(tz) {
   return "";
 }
 
+const CODE = /,\s*[A-Z]{2}(?=$|[\s,;)])/, FULL = /,\s*(?:massachusetts|ohio|texas|california|kentucky|new hampshire|connecticut|maine|virginia|georgia|illinois)(?![\p{L}])/iu;
+const NOT_STATE = /,\s*(?:UK|GB|IE|DE|NL|FR|ES|IT|BE|AT|PT|PL|SE|DK|FI|NO|EU)(?=$|[\s,;)])/i;
 // the first country a location string names (by alias or big city)
-const STATE = /,\s*(A[LKZR]|C[AOT]|DC|FL|GA|HI|I[DLNA]|K[SY]|LA|M[EDAINSOT]|N[EVHJMYCD]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[TA]|W[AVIY])(?![\p{L}\p{N}])/u;
 export function countryIn(text) {
   if (!text) return null;
-  // "Cambridge, MA" and "London, Ontario" aren't in the UK; "Berlin, DE" and "Cambridge, UK" still are where they say
-  if (!/[;|]|\bor\b/.test(text)) { if (/,\s*(ontario|ON)\b/i.test(text) && !/,\s*on\b/.test(text)) return "Canada"; if (STATE.test(text)) return "United States"; }
-  for (const c of COUNTRIES) if (hasAlias(text, c) || (c.cities.length && words(c.cities).test(text))) return c.name;
+  if (/\bUS-[A-Z]{2}-/.test(text)) return "United States";
+  for (const c of COUNTRIES) {
+    if (hasAlias(text, c)) return c.name;
+    if (!c.cities.length || !words(c.cities).test(text)) continue;
+    // "Cambridge, MA" and "London, Ontario" share a European city's name
+    if (EUROPE.has(c.name) && !/[;|]/.test(text)) { if (/,\s*(Ontario|ON)(?=$|[\s,)])/.test(text)) return "Canada"; if ((FULL.test(text) || (CODE.test(text) && !NOT_STATE.test(text)))) return "United States"; }
+    return c.name;
+  }
   return null;
 }
+const EUROPE = new Set(["United Kingdom", "Ireland", "Germany", "France", "Spain", "Italy", "Netherlands", "Portugal", "Greece", "Poland"]);

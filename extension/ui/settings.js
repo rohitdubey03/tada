@@ -184,7 +184,7 @@ async function likesSec() {
 }
 
 const SOURCE_INFO = [
-  ["boards", "About 240 companies' own career pages (Greenhouse, Ashby, Lever, Workable)"],
+  ["boards", "About 210 companies' own career pages (Greenhouse, Ashby, Lever, Workable)"],
   ["linkedin", "LinkedIn's public job search. LinkedIn's terms don't allow automated access, and too many requests can get your network blocked for a while."],
   ["arbeitnow", "Europe, mostly Germany. Has a visa sponsorship filter, which tada uses."],
   ["relocateme", "Only roles that come with relocation help. tada reads its public listing pages, about 120 roles."],

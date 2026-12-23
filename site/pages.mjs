@@ -21,7 +21,9 @@ export const FAMILIES = [
   ["designer", "Designer", /\b(product|ux|ui|brand|visual) designer\b/i],
   ["finance", "Finance", /\b(finance|financial|treasury|accounting|accountant|fp&a)\b/i],
 ];
-export const familyOf = (title) => FAMILIES.find(([, , re]) => re.test(title))?.[0] || null;
+const OTHER = /\b(account (executive|manager|director)|sales|counsel|lawyer|legal|solutions? architect|business development|recruiter|talent|marketing|customer success|sdr|bdr)\b/i;
+const NOT_A_JOB = /\b(talent (pool|community)|expression of interest|interest form|future opening|future opportunit|speculative|evergreen|join our)/i;
+export const familyOf = (title) => OTHER.test(title) || NOT_A_JOB.test(title) ? null : FAMILIES.find(([, , re]) => re.test(title))?.[0] || null;
 const ABROAD = { country: "India" };   // stands for anyone who needs a visa; the limits don't depend on which country
 
 // listings: [{title, company, location, url, postedDate, description}], indexes: {uk, nl}

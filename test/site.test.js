@@ -39,4 +39,4 @@ test("a broken register or mostly dead boards stops the build", async () => {
   await assert.rejects(collect(http, [], () => {}));
 });
 
-test("families", () => { assert.equal(familyOf("Senior Product Analyst"), "product-analyst"); assert.equal(familyOf("Fraud Data Analyst"), "data-analyst"); assert.equal(familyOf("Chef"), null); });
+test("families", () => { assert.equal(familyOf("Senior Product Analyst"), "product-analyst"); assert.equal(familyOf("Fraud Data Analyst"), "data-analyst"); assert.equal(familyOf("Chef"), null); assert.equal(familyOf("Strategic Account Executive, Financial Services"), null); assert.equal(familyOf("Data Scientist (Future Opening)"), null); });
