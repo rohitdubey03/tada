@@ -215,10 +215,14 @@ chrome.tabs.onCreated.addListener(async (tab) => {
 chrome.tabs.onRemoved.addListener(async (tabId) => { const m = await tabRoles(); if (m[tabId]) { delete m[tabId]; await chrome.storage.session.set({ tabRoles: m }); } });
 
 async function openRole(key, url) {
-  const d = await db();
-  const job = await d.getJob(key);
+  const job = await (await db()).getJob(key);
   const tab = await chrome.tabs.create({ url: url || job?.url });
-  await rememberTab(tab.id, key);
+  await markOpened(key, tab.id);
+}
+// the role's page is open in this tab, however it was opened
+async function markOpened(key, tabId) {
+  const d = await db(), job = await d.getJob(key);
+  await rememberTab(tabId, key);
   if (job) {
     const clicked = markClicked(job, new Date().toISOString());
     if (clicked) await d.putJob(clicked);
@@ -307,6 +311,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       case "mailSeen": if (/^https:\/\/mail\.google\.com\//.test(_sender.url || "")) await onMails(msg.mails || []); return { ok: true };
       case "gmailChanged": await setupGmail(); return { ok: true };
       case "mailUndo": return { ok: await undoMail(d, msg.id) };
+      case "roleOpened": await markOpened(msg.key, msg.tabId); return { ok: true };
       case "openRole": await openRole(msg.key, msg.url); return { ok: true };
       case "getFillData": {
         const picked = (await chrome.storage.session.get("fillTabs")).fillTabs || [];

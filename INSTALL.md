@@ -22,7 +22,7 @@ To update later, unzip the new version over the same folder, then click the relo
 
 Every role starts as **New**. Two changes happen on their own:
 
-- **Clicked**: opening a role from the dashboard (its title, or a LinkedIn/Greenhouse button in its details) moves it from New to Clicked.
+- **Clicked**: opening a role from the dashboard (its title, by left-click, middle-click or right-click → new tab, or a LinkedIn/Greenhouse button in its details) moves it from New to Clicked.
 - **Applied**: when a job site shows its "thank you for applying" page, or LinkedIn shows "Your application was sent", the role moves to Applied and you get a notification with an **Undo** button. This works on Greenhouse, Lever, Ashby, Workable, Workday, SmartRecruiters, iCIMS, BambooHR, Recruitee, Personio, Teamtailor and LinkedIn. It recognises the role best when you open it from the dashboard first. To do this, the extension reads pages on those sites (it never changes them). Turn it off in Settings → Automatic status.
 
 - **Interview, assessment, offer, rejected**: turn on Settings → Automatic status → **Track replies from Gmail** and tada updates these from your inbox, with a notification and **Undo**. Anything it isn't sure about waits in an "emails to check" card on the dashboard. It checks unread mail every 15 minutes while Chrome is open and reads what's on screen while Gmail is open. Email never leaves your browser: tada keeps the sender and one sentence per job email, and it can't send, delete or change mail. It's off until you turn it on, and Chrome asks for your permission.

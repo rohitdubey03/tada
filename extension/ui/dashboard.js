@@ -18,6 +18,7 @@ import { needsWelcome } from "../src/core/welcome.js";
 import { hideClosed } from "../src/core/closed.js";
 import { loadVisaList, visaRolesFor, filterVisa, saveVisaRole, sponsorOf, COUNTRIES, FAMILIES } from "../src/core/visalist.js";
 import { getSettings } from "../src/run/orchestrator.js";
+import { watchOpens } from "./opens.js";
 import { mascot } from "./mascot.js";
 const tada = mascot("idle", 38);
 let wasRunning = false;
@@ -55,8 +56,21 @@ const posted = (j) => (j.postedDate ? ago(`${j.postedDate}T12:00:00Z`).replace("
 async function openRole(j, url) {
   if (j.demo) { toast("This is a practice role. Real ones open the listing."); return; }
   await send({ type: "openRole", key: j.key, url });
-  if (j.status === "new") { j.status = "clicked"; j.statusAt = new Date().toISOString(); renderList(); }
+  showClicked(j);
 }
+function showClicked(j) {
+  if (j.status !== "new") return;
+  j.status = "clicked"; j.statusAt = new Date().toISOString();
+  if (state.tab === "roles") renderList();
+}
+// opened from the right-click menu, or by middle-click or Ctrl+click
+async function openedElsewhere(key, tabId) {
+  const j = jobs.find((x) => x.key === key);
+  if (!j || j.demo) return;
+  await send({ type: "roleOpened", key, tabId });
+  showClicked(j);
+}
+const byBrowser = (e) => e.ctrlKey || e.metaKey || e.shiftKey;   // the browser opens these itself
 
 const fuDays = () => settings.followUpDays ?? 7;
 const LIKED = new Set(["shortlisted", "applied", "assessment", "interview", "offer"]);
@@ -198,7 +212,7 @@ function roleRow(j) {
   const row = h("div.role" + (isOpen ? ".open" : "") + (state.focus === j.key ? ".focus" : "") + (j.status !== "new" ? ".seen" : "") + (j.closedAt ? ".closed" : ""), { "data-key": j.key, onclick: () => { isOpen ? state.open.delete(j.key) : state.open.add(j.key); renderList(); } },
     h("span.score." + scoreTone(j.score), String(j.score)),
     h("div.who", companyLogo(j.company), h("div", { style: "min-width:0" },
-      h("div.row", j.firstSeen > lastVisit ? h("span.fresh", { title: "Found since your last visit" }) : "", h("a.t.trunc", { href: j.url, title: `Opens ${hostOf(j.url)} (marks it opened)`, onclick: (e) => { e.preventDefault(); e.stopPropagation(); openRole(j); } }, j.title),
+      h("div.row", j.firstSeen > lastVisit ? h("span.fresh", { title: "Found since your last visit" }) : "", h("a.t.trunc", { href: j.url, "data-open": j.key, title: `Opens ${hostOf(j.url)} (marks it opened)`, onclick: (e) => { e.stopPropagation(); if (byBrowser(e)) return; e.preventDefault(); openRole(j); } }, j.title),
         j.closedAt ? h("span.chip.ember", { title: `No longer listed. tada noticed ${ago(j.closedAt)}.` }, "closed") : "",
         j.hardFail?.length ? h("span.chip.ember", "flagged") : "",
         visaChip(j),
@@ -449,7 +463,7 @@ function visaRow(r) {
   const [note, tone] = VISA_NOTE[r.group] || ["", ".faint"];
   const save = async (e) => { e.target.disabled = true; await saveVisaRole(d, r, { settings: await getSettings(d), profiles }); await rescorePersonal(d); await load(); toast("Shortlisted. It's in Roles now."); render(); };
   return h("div.role.visa-role", companyLogo(r.company), h("div", { style: "min-width:0" },
-      h("div.row", h("a.t.trunc", { href: r.url, target: "_blank", rel: "noopener noreferrer", title: `Opens ${hostOf(r.url)}`, onclick: (e) => { if (r.job) { e.preventDefault(); openRole(r.job); } } }, r.title), r.match ? h("span.chip.mint", { title: "Matches your search keywords" }, "your search") : ""),
+      h("div.row", h("a.t.trunc", { href: r.url, ...(r.job ? { "data-open": r.job.key } : {}), target: "_blank", rel: "noopener noreferrer", title: `Opens ${hostOf(r.url)}`, onclick: (e) => { if (r.job && !byBrowser(e)) { e.preventDefault(); openRole(r.job); } } }, r.title), r.match ? h("span.chip.mint", { title: "Matches your search keywords" }, "your search") : ""),
       h("div.sub.trunc", [r.company, r.location, r.posted ? ago(`${r.posted}T12:00:00Z`) : ""].filter(Boolean).join(" · ")),
       r.registered ? h("div.sub.trunc.faint", `${r.group === "check" ? "Name looks like" : "On the register as"} “${r.registered}”`) : ""),
     h("span.mono.muted.hide-sm", r.pay), h("span.chip.hide-sm" + tone, note),
@@ -497,6 +511,7 @@ async function render() {
   if (VIEW_HASH[location.hash]) { state.view = VIEW_HASH[location.hash]; state.filters = savedView(state.view); history.replaceState(null, "", location.pathname); }
   await d.setMeta("lastVisit", new Date().toISOString());
   await render();
+  watchOpens(openedElsewhere).catch((e) => console.warn("opens", e));
   if (wantsTour) tour();
   // refresh while a run is going, and when statuses change elsewhere (auto-applied, sheet sync)
   setInterval(async () => {
