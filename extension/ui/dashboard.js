@@ -1,5 +1,5 @@
 import { db, h, icon, send, ago, toast, seg, hscroll, toggle, themeButton, link, STATUS_TONE, scoreTone, MODE_LABEL, SPONS_LABEL, SOURCE_LABEL } from "./common.js";
-import { countriesOf, filterJobs, savedView, SAVED_VIEWS, toCsv, exportRows, fitFor, sortJobs, SORTS, explainRun, plainFailure } from "../src/ui/viewmodel.js";
+import { countriesOf, filterJobs, savedView, SAVED_VIEWS, toCsv, exportRows, fitFor, sortJobs, SORTS, explainRun, runProblems } from "../src/ui/viewmodel.js";
 import { extractSkills } from "../src/core/skills.js";
 import { followUpDue, isWatched } from "../src/core/personal.js";
 import { rescorePersonal } from "../src/run/rescore.js";
@@ -281,11 +281,11 @@ async function runsView() {
   const runs = await d.getRuns(30);
   if (!runs.length) return h("div.console", h("div.empty", h("div.lbl", "No runs yet")));
   return h("div.col", ...runs.map((r, i) => {
-    const e = explainRun(r);
+    const e = explainRun(r), bad = (p) => runProblems({ summary: p }).problems.length;
     const took = r.finishedAt ? Math.max(1, Math.round((Date.parse(r.finishedAt) - Date.parse(r.startedAt)) / 1000)) : 0;
     const tookTxt = took >= 90 ? `${Math.round(took / 60)} min` : `${took}s`;
     return h("section.console.in",
-      h("div.console-top", h("span.dot" + (r.status === "running" ? ".on" : r.summary?.failures?.length ? ".warn" : "")),
+      h("div.console-top", h("span.dot" + (r.status === "running" ? ".on" : runProblems(r).problems.length ? ".warn" : "")),
         h("div.grow", h("div.lbl", new Date(r.startedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })),
           h("div.sub", [r.trigger || "manual", r.status === "running" ? "running" : ago(r.finishedAt), e.searches ? `${e.searches} searches` : "", took && r.status !== "running" ? `took ${tookTxt}` : "",
             e.since ? `roles posted since ${clock(e.since)}` : ""].filter(Boolean).join(" · "))),
@@ -298,8 +298,13 @@ async function runsView() {
         h("button.ghost", { onclick: async () => { const r = await send({ type: "runNow", days: 7 }); toast(r?.queued ? "A run is going. The 7-day search starts right after it." : "Searching the last 7 days. Roles appear as they're found."); state.tab = "roles"; render(); } }, icon("refresh", 12), "Search the last 7 days")) : "",
       ...e.rows.map((p) => h("div.console-row.sub", h("span.grow.trunc", `${SOURCE_LABEL[p.source]}${profiles.length > 1 ? ` · ${p.profileName}` : ""}`),
         h("span.muted" + (p.note.startsWith("skipped") ? ".warn" : ""), { style: "font-size:12px" }, p.note),
-        h("span.mono", `${p.listings} seen`), h("span.mono", `${p.newJobs} new`), p.failures.length ? h("span.chip.amber", `${p.failures.length} problem${p.failures.length > 1 ? "s" : ""}`) : h("span.chip.mint", "ok"))),
-      ...(r.summary?.failures || []).map((f) => h("div.console-row", h("span.sub.warn", { title: f }, plainFailure(f)))));
+        h("span.mono", `${p.listings} seen`), h("span.mono", `${p.newJobs} new`), bad(p) ? h("span.chip.amber", `${bad(p)} problem${bad(p) > 1 ? "s" : ""}`) : h("span.chip.mint", "ok"))),
+      ...(() => {
+        const { problems, gone } = runProblems(r), line = (x) => h("div.console-row", h("span.sub.warn", { title: x.raw }, x.text));
+        const fold = (label, kids) => h("details.fold", h("summary.sub", label), ...kids);
+        return [...problems.slice(0, 3).map(line), problems.length > 3 ? fold(`${problems.length - 3} more`, problems.slice(3).map(line)) : "",
+          gone.length ? fold(`${gone.length} compan${gone.length === 1 ? "y's career page has" : "ies' career pages have"} gone. Nothing to do: tada stops checking a page that stays gone.`, [h("div.console-row", h("span.sub", gone.join(", ")))]) : ""];
+      })());
   }));
 }
 

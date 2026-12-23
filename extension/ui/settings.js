@@ -397,7 +397,8 @@ async function boardsSec() {
           await d.replaceBoards([...boards, { name: name.value.trim(), kind, slug: slug.value.trim(), enabled: true }]); toast("Board added"); render();
         } }, icon("plus"), "Add")),
       h("details", { style: "box-shadow:inset 0 1px 0 rgb(var(--hair)/.07)" }, h("summary.sub", { style: "padding:.625rem 1rem;cursor:pointer" }, "Show all boards"),
-        ...boards.map((b) => h("div.console-row", h("span.grow.trunc", { style: "font-size:13px" }, b.name), h("span.mono.faint", `${b.kind}/${b.slug}`),
+        ...boards.map((b) => h("div.console-row", h("span.grow.trunc", { style: "font-size:13px" }, b.name), b.enabled === false ? h("span.chip.faint", { title: b.goneAt ? "This page was missing three runs in a row, so tada stopped checking it" : "Not searched" }, b.goneAt ? "page gone, off" : "off") : "", h("span.mono.faint", `${b.kind}/${b.slug}`),
+          b.enabled === false ? h("button.ghost", { onclick: async () => { await d.replaceBoards(boards.map((x) => { if (x.id !== b.id) return x; const { misses, goneAt, ...rest } = x; return { ...rest, enabled: true }; })); render(); } }, "Turn on") : "",
           h("button.icon-btn", { "aria-label": `Remove ${b.name}`, onclick: async () => { await d.replaceBoards(boards.filter((x) => x.id !== b.id)); render(); } }, icon("x")))))),
     h("div.row",
       h("button.ghost", { onclick: async (e) => {

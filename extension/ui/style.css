@@ -271,3 +271,5 @@ select.pill.faint { color: rgb(var(--muted)); }
 .vdot { width: .5rem; height: .5rem; border-radius: 99px; background: rgb(var(--faint)); } .vdot.ok { background: rgb(var(--mint)); } .vdot.warn { background: rgb(var(--amber)); } .vdot.bad { background: rgb(var(--ember)); }
 
 @media (max-width: 640px) { .hdr.top { flex-wrap: wrap; } .hdr.top > .seg { order: 9; flex: 1 1 100%; } .hdr.top > .seg > button { flex: 1; } }
+
+.fold { box-shadow: inset 0 1px 0 rgb(var(--hair) / .07); } .fold > summary { padding: .625rem .75rem; cursor: pointer; }

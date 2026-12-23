@@ -112,6 +112,11 @@ async function processItem(db, deps, run, item, settings, boards) {
   const ctx = { profile, since: ps.since, now, boards };
   const res = await source.run(item, deps.http, ctx);
   res.listings ||= [];
+  // the company has no page at this address any more: note it, but nothing was missed, so it isn't a problem with the run
+  if (res.failure && item.source === "boards" && !extra && /HTTP (404|410)$/.test(res.failure) && item.params?.board) {
+    const b = item.params.board; run.goneBoards ||= {}; run.goneBoards[`${b.kind}|${b.slug}`] = b.name;
+    res.failure = null;
+  } else if (item.source === "boards" && !extra && !res.failure && item.params?.board?.misses) (run.backBoards ||= []).push(`${item.params.board.kind}|${item.params.board.slug}`);
   if (res.failure) {
     // the streak counts different searches, so one bad search retried isn't taken for a block
     const base = item.id.replace(/\|again\d$/, "");
@@ -195,7 +200,21 @@ async function processItem(db, deps, run, item, settings, boards) {
   if (!extra) ps.done++;
 }
 
+const MAX_MISSES = 3; // runs in a row without a page before a board is switched off
+async function settleBoards(db, run, now) {
+  const gone = run.goneBoards || {}, back = new Set(run.backBoards || []);
+  if (!Object.keys(gone).length && !back.size) return;
+  const id = (b) => `${b.kind}|${b.slug}`;
+  await db.replaceBoards((await db.getBoards()).map((b) => {
+    if (back.has(id(b))) { const { misses, ...rest } = b; return rest; }
+    if (!(id(b) in gone)) return b;
+    const misses = (b.misses || 0) + 1;
+    return misses >= MAX_MISSES ? { ...b, misses, enabled: false, goneAt: iso(now) } : { ...b, misses };
+  }));
+}
+
 async function finish(db, run, now) {
+  await settleBoards(db, run, now);
   const failures = [];
   for (const ps of Object.values(run.perSource)) {
     // searches that never ran mean this window wasn't covered: keep the old 'since' so the next run covers it

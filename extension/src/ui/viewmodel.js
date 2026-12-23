@@ -98,6 +98,13 @@ export function plainFailure(f) {
   return f;
 }
 
+// problems as short lines; dead career pages (listed one by one in older runs) become a single line
+export function runProblems(run) {
+  const all = run.summary?.failures || [], dead = all.filter((f) => /^boards: .*HTTP (404|410)$/.test(f)), other = all.filter((f) => !dead.includes(f));
+  const names = [...dead.map((f) => f.match(/^boards: (.+?) \(/)?.[1] || f), ...Object.values(run.goneBoards || {})];
+  return { problems: other.map((f) => ({ text: plainFailure(f), raw: f })), gone: [...new Set(names)] };
+}
+
 export function explainRun(run) {
   const rows = Object.values(run.perSource || {}).map((p) => {
     const prof = run.profiles?.[p.profileId];
