@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { visaRoles, buildPages, familyOf } from "../site/pages.mjs";
-import { collect } from "../site/build.mjs";
+import { collect, stamp } from "../site/build.mjs";
 import { buildIndex } from "../extension/src/core/sponsors.js";
 import { fakeHttp } from "./helpers.js";
 
@@ -47,3 +47,7 @@ test("a broken register or mostly dead boards stops the build", async () => {
 });
 
 test("families", () => { assert.equal(familyOf("Senior Product Analyst"), "product-analyst"); assert.equal(familyOf("Fraud Data Analyst"), "data-analyst"); assert.equal(familyOf("Chef"), null); assert.equal(familyOf("Strategic Account Executive, Financial Services"), null); assert.equal(familyOf("Data Scientist (Future Opening)"), null); });
+
+test("assets get a new address when they change", () => {
+  assert.match(stamp('<link href="../../style.css"><script src="filter.js">'), /style\.css\?v=[0-9a-f]{8}".*filter\.js\?v=[0-9a-f]{8}"/);
+});

@@ -3,6 +3,8 @@
 import { mkdirSync, writeFileSync, copyFileSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { createHttp } from "../extension/src/sources/http.js";
 import { KINDS } from "../extension/src/sources/boards.js";
 import { SEED_BOARDS } from "../extension/src/core/seed_boards.js";
@@ -11,9 +13,13 @@ import { buildIndex } from "../extension/src/core/sponsors.js";
 import { visaRoles, buildPages } from "./pages.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
+// browsers keep style.css and filter.js for a while, so their address changes whenever they do
+export function stamp(html) {
+  return html.replace(/((?:href|src)="(?:\.\.\/)*(style\.css|filter\.js))"/g, (_, a, f) => `${a}?v=${createHash("sha256").update(readFileSync(join(here, f))).digest("hex").slice(0, 8)}"`);
+}
 export function write(files, dir) {
   rmSync(dir, { recursive: true, force: true });
-  for (const [p, body] of Object.entries(files)) { mkdirSync(dirname(join(dir, p)), { recursive: true }); writeFileSync(join(dir, p), body); }
+  for (const [p, body] of Object.entries(files)) { mkdirSync(dirname(join(dir, p)), { recursive: true }); writeFileSync(join(dir, p), p.endsWith(".html") ? stamp(body) : body); }
   for (const f of ["style.css", "filter.js"]) copyFileSync(join(here, f), join(dir, f));
   copyFileSync(join(here, "../extension/fonts/geist-variable.woff2"), join(dir, "geist-variable.woff2"));
 }
