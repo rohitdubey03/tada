@@ -3,7 +3,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { analyze } from "../extension/src/core/analyze.js";
 import { stripHtml } from "../extension/src/sources/http.js";
-const home = { country: "India", city: "Vizag" };
+const home = { country: "India", city: "Pune" };
 const A = (t, loc = "London", o) => analyze(t, loc, [], home, o);
 
 test("visa and relocation: what the ad really says", () => {
