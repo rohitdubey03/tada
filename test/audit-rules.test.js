@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import "fake-indexeddb/auto";
 import { openDb } from "../extension/src/store/db.js";
 import { titleMatch, normCompany, normTitle, alreadyApplied } from "../extension/src/core/filters.js";
-import { outcomeOf, historyStats } from "../extension/src/core/personal.js";
+import { outcomeOf, historyStats, followUpDue } from "../extension/src/core/personal.js";
 import { roleId, upsert } from "../extension/src/core/dedupe.js";
 import { scoreJob, scoreSaved } from "../extension/src/core/score.js";
 import { analyze, reread, READER } from "../extension/src/core/analyze.js";
@@ -154,3 +154,4 @@ test("older readings are corrected from the sentence that was kept", () => {
   assert.equal(r.sponsorship, "confirmed"); assert.equal(r.workMode, "visa_or_relocation"); assert.equal(r.v, undefined, "still read again in full when it can be");
   const s = scoreSaved(J({ analysis: r }), P({ keywords: ["data analyst"] }), DEFAULT_SETTINGS); assert.equal(s.total, W.titleExact + W.modeMatch);
 });
+test("no follow-up reminder without a date to count from", () => { assert.equal(followUpDue(J({ status: "applied", statusAt: "" }), NOW, 7), null); assert.equal(followUpDue(J({ status: "applied", statusAt: "2026-12-10" }), NOW, 7), 14); });

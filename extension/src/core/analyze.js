@@ -12,7 +12,7 @@ const short = (s) => s.slice(0, 200);
 // ---- visa and relocation ----
 const VISA_HELP = /\bvisa (sponsorship|support|assistance|help)|\bsponsor(ing|s|ship)?\b.{0,40}\b(visas?|work permits?|work authori[sz]ation|for this (role|position)|at this time)\b|\b(offer|provid\w+|require|need|without|available)\b.{0,30}\b(visa |work )?sponsorship\b|\bsponsorship (is |of )/i;
 const MOVE_HELP = /\brelocation[- ](package|support|assistance|bonus|allowance|budget|help|expenses?)\b|\brelocation to \p{Lu}|\b(help|assist|support)\w*\b.{0,25}\brelocat\w+/iu;
-const NOT_VISA = /\b(executive|event|project|programme?|senior|stakeholder|gain|customer) sponsorship\b/i;
+const NOT_VISA = /\bexport (licen[cs]e|laws?)\b|\b(executive|event|project|programme?|senior|stakeholder|gain|customer) sponsorship\b/i;
 const HAVE_RIGHT = /\b(right to work|(legally |already )*(eligible|authori[sz]ed|entitled|permitted) to work|work authori[sz]ation|valid work permit|(US|U\.S\.|UK|EU|British|German|French|Dutch|Australian) citizen(ship|s)?)\b/i;
 const MUST = /\b(must|need(s|ed)?|require[sd]?|only|already|existing|have|having|hold|holding|with|valid|independent|legally|obtain)\b/i;
 const SOFT = /\b(prioriti[sz]\w*|prefer\w*|ideally|encourage\w*|particularly|proof of|show|verify|verification|checks?|documents?|regardless|e-verify|equal|if you|regard|race|discriminat\w*|may require|export)\b/i;
@@ -27,7 +27,7 @@ function visaOf(cs) {
     if (help && neg) no ||= c;
     else if (help) yes ||= c;
     else if (m && !neg) move ||= c;
-    else if (HAVE_RIGHT.test(c) && MUST.test(c) && !SOFT.test(c)) no ||= c;
+    else if (c.length < 320 && HAVE_RIGHT.test(c) && MUST.test(c) && !SOFT.test(c)) no ||= c;
   }
   return yes ? ["confirmed", yes, "visa"] : no ? ["refused", no] : move ? ["confirmed", move, "relocation"] : ["not_mentioned", null];
 }
@@ -107,7 +107,7 @@ const SIGN = `(?:(?:US|AU?|CA?|SG?|HK|NZ)\\$|£|€|\\$|₹|\\b(?:${CODES})\\b)`
 const RANGE = new RegExp(`(${SIGN})?\\s?(?<![\\w.])${NUM}\\s*(?:€|£)?\\s*(?:[-–—]|to)\\s*(${SIGN})?\\s?${NUM}(\\s?(?:${CODES}|€|£)\\b|\\s?[€£])?`, "g");
 const SINGLE = new RegExp(`(${SIGN})\\s?${NUM}`, "g");
 const PAY = /\b(salary|salaries|pay|compensation|remuneration|base|OTE|gross|per (year|annum|hour|month|day)|p\.?a\.?|annual\w*|hourly|monthly|wage|CTC|package|rate|earn\w*|gehalt|salaire)\b/i;
-const NOT_PAY = /\b(deals?|ARR|ACV|MRR|revenue|raised?|funding|series [a-e]|budget|opportunit\w+|quota|contract value|spend|accounts?\b(?! of)|sales cycles?|transactions?|valuation|assets|volume|allowance|stipend|setup|learning|bonus of|referral|tuition|cycles from|ticket|invoice|loans?|grants?|typical sales)\b/i;
+const NOT_PAY = /\b(deals?|ARR|ACV|MRR|revenue|raised?|funding|series [a-e]|budget|opportunit\w+|quota|contract value|spend|accounts?\b(?! of)|sales cycles?|transactions?|valuation|assets|volume|allowance|stipend|fertility|family planning|HRA|reimburs\w*|vouchers?|lunch|setup|learning|bonus of|referral|tuition|cycles from|ticket|invoice|loans?|grants?|typical sales)\b/i;
 const num = (s) => { s = s.replace(/^[.,]+|[.,]+$/g, ""); if (/^\d{1,3}([.,]\d{3})+$/.test(s) || /^\d{1,2}(,\d{2})+,\d{3}$/.test(s)) return Number(s.replace(/[.,]/g, "")); return Number(s.replace(/,/g, "")); };
 const YEARLY = { hour: 2080, day: 220, month: 12, year: 1 };
 function payOf(text, location) {
@@ -118,12 +118,14 @@ function payOf(text, location) {
     let lo = num(a), hi = num(b);
     if (bk || ak) { if (ak || lo < 1000) lo *= 1000; if (bk || hi < 1000) hi *= 1000; }
     if (!(lo > 0) || hi < lo) return;
-    const inr = s === "₹" || s === "INR", unit = /^[^.\n]{0,22}?(\/\s?h(ou)?r?\b|per hour|an hour|hourly)/i.test(after) || /\bhourly\b/i.test(before) ? "hour" : /^[^.\n]{0,28}?(\/\s?mo?n?t?h?\b|per month|a month|monthly)/i.test(after) || /\bmonthly\b/i.test(before) ? "month"
+    const inr = s === "₹" || s === "INR", unit = /^[^.\n]{0,22}?(\/\s?h(ou)?r?\b|per hour|an hour|hourly)/i.test(after) || /\bhourly\b/i.test(before) ? "hour" : !(["£", "€", "$"].includes(s) && lo >= 25000) && (/^[^.\n]{0,28}?(\/\s?mo?n?t?h?\b|per month|a month|monthly)/i.test(after) || /\bmonthly\b/i.test(before)) ? "month"
       : /^[^.\n]{0,22}?(\/\s?day|per day|a day|daily)/i.test(after) || /\b(daily|day) rate\b/i.test(before) ? "day" : /^[^.\n]{0,28}?(per (year|annum)|a year|annual|p\.?a\b|yearly)/i.test(after) ? "year" : null;
     const says = PAY.test(before.slice(-70)) || PAY.test(after), sales = NOT_PAY.test(before.slice(-60)) || NOT_PAY.test(after.slice(0, 30));
     if (sales && !/\b(pay|salary|compensation)\b[^.\n]{0,25}$/i.test(before)) return;
     const u = unit || (inr ? "year" : hi < 250 ? "hour" : hi < 12000 ? (says ? "month" : null) : "year");
     if (!u) return;
+    const strong = ["$", "£", "€", "USD", "GBP", "EUR"].includes(s);
+    if (strong && u === "hour" && hi < 7) return;
     const y = [lo, hi].map((n) => Math.round(n * YEARLY[u]));
     if (!inr && (y[0] < 5000 || y[1] > 1500000)) return;
     if (inr && y[1] < 100000) return;

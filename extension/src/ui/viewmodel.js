@@ -11,7 +11,7 @@ export const SAVED_VIEWS = [
   { name: "New since last visit", filters: { sinceLastVisit: true } },
   { name: "Posted today", filters: { fresh: true } },
   { name: "Remote eligible", filters: { workMode: "remote_eligible" } },
-  { name: "Sponsorship confirmed", filters: { sponsorship: "confirmed" } },
+  { name: "Visa or relocation help", filters: { sponsorship: "confirmed" } },
   { name: "Shortlisted", filters: { status: "shortlisted" } },
   { name: "In progress", filters: { inProgress: true } },
   { name: "Follow up", filters: { followUp: true, status: "applied" } },

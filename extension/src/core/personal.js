@@ -75,6 +75,7 @@ export function applyPersonal(job, ctx, W) {
 export function followUpDue(job, nowMs, days) {
   if (!days || job.status !== "applied") return null;
   const since = Math.max(Date.parse(job.statusAt) || 0, Date.parse(job.followedUpAt) || 0);
+  if (!since) return null;   // no date to count from
   const d = Math.floor((nowMs - since) / 86400000);
   return d >= days ? d : null;
 }

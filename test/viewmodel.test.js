@@ -22,7 +22,7 @@ test("filters combine", () => {
 });
 test("saved views", () => {
   assert.ok(SAVED_VIEWS.length >= 6);
-  assert.deepEqual(filterJobs(jobs, savedView("Sponsorship confirmed")).map((j) => j.title), ["Fraud Analyst"]);
+  assert.deepEqual(filterJobs(jobs, savedView("Visa or relocation help")).map((j) => j.title), ["Fraud Analyst"]);
   assert.deepEqual(filterJobs(jobs, savedView("Remote eligible")).map((j) => j.title), ["Product Analyst"]);
   assert.deepEqual(filterJobs(jobs, savedView("In progress")).map((j) => j.title), ["Product Analyst"]);
   assert.deepEqual(filterJobs(jobs, { ...savedView("New since last visit"), lastVisit: "2026-12-21T00:00:00Z" }).map((j) => j.title), ["Product Analyst"]);
