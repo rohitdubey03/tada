@@ -1,6 +1,6 @@
 // One visa verdict per role: does the employer sponsor (official registers), and does the advertised pay
 // reach the limit for the visa? Limits are the published ones, dated and linked. Guidance, not legal advice.
-import { countryIn } from "./places.js";
+import { mainCountry } from "./places.js";
 import { sponsorSignal } from "./sponsors.js";
 
 export const CHECKED = "23 December 2026";
@@ -44,7 +44,7 @@ export function salaryRange(text) {
 }
 
 export function payCheck(job, { home, age, now = Date.now() } = {}) {
-  const country = countryIn(job.location || ""), L = LIMITS[country];
+  const country = (job.visaCountry || mainCountry(job.location)), L = LIMITS[country];
   if (!L || !needsVisa(home?.country, country)) return null;
   const a = job.analysis || {};
   if (a.workMode === "remote_eligible" || a.workMode === "remote_region") return null;   // done from home, no visa
@@ -69,7 +69,8 @@ export function payCheck(job, { home, age, now = Date.now() } = {}) {
     if (under30) { need = low; low = null; why = " for under-30s"; } else if (age === "30plus") low = null;
   }
   const bar = `The ${L.visa} needs ${money(need)} a year${why}`;
-  const r = a.salary?.currency === L.cur ? salaryRange(a.salary.text) : null;
+  const sal = a.salary?.currency === L.cur && !a.salary.ote ? a.salary : null;   // "on target" pay includes commission, which doesn't count
+  const r = !sal ? null : a.v ? [sal.min, sal.max] : salaryRange(sal.text);
   const out = (verdict, text) => ({ country, verdict, need, text, notes, source: L.source, year, stale: y > known.at(-1) });
   if (!r) return out("unstated", `${bar}. This ad doesn't state yearly pay, so ask before you invest time.`);
   const [lo, hi] = r;
@@ -81,7 +82,7 @@ export function payCheck(job, { home, age, now = Date.now() } = {}) {
 
 // sponsor register and pay, as one line in the score
 export function visaSignal(job, { sponsors, home, age, now }, W) {
-  const country = countryIn(job.location || "");
+  const country = (job.visaCountry || mainCountry(job.location));
   const reg = sponsors && needsVisa(home?.country, country) ? sponsorSignal(job, sponsors, home, W) : null;
   const pay = payCheck(job, { home, age, now });
   const refused = job.analysis?.sponsorship === "refused";

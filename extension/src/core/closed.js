@@ -13,11 +13,14 @@ export function isClosed(listings) {
 const WORKING = new Set(["shortlisted", "applied", "assessment", "interview", "offer", "rejected"]);
 export const hideClosed = (job) => !!job.closedAt && !WORKING.has(job.status);
 
+// untouched roles that no longer fit any of your searches (you changed keywords or locations)
+export const hideOff = (job) => !!job.offTarget && job.status === "new";
+
 // LinkedIn-only roles worth a check this run: shortlisted first, then the ones checked longest ago
 export function linkedinChecks(jobs, listings, now, { max = 20, restDays = 2 } = {}) {
   const out = [];
   for (const j of jobs) {
-    if (j.closedAt || !["new", "clicked", "shortlisted"].includes(j.status) || (j.score < 5 && j.status !== "shortlisted")) continue;
+    if (j.closedAt || hideOff(j) || !["new", "clicked", "shortlisted"].includes(j.status) || (j.score < 5 && j.status !== "shortlisted")) continue;
     if (!j.listingIds?.length || !j.listingIds.every((id) => id.startsWith("linkedin:"))) continue;
     for (const id of j.listingIds) {
       const l = listings.get(id);

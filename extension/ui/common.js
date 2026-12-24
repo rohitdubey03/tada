@@ -123,4 +123,4 @@ export const link = (href, text) => h("a.link", { href, target: "_blank", rel: "
 export const SOURCE_LABEL = { linkedin: "LinkedIn", boards: "Company boards", workable: "Workable", remoterocketship: "Remote Rocketship", greenhouse: "Greenhouse", ashby: "Ashby", lever: "Lever",
   remotive: "Remotive", himalayas: "Himalayas", remoteok: "Remote OK", jobicy: "Jobicy", arbeitnow: "Arbeitnow", weworkremotely: "We Work Remotely", workingnomads: "Working Nomads", hnhiring: "Hacker News: Who is hiring", relocateme: "Relocate.me" };
 export const MODE_LABEL = { visa_or_relocation: "Visa / relocation", remote_eligible: "Remote, open to you", remote_region: "Remote, region only", local: "In your country", unclear: "Work mode unclear" };
-export const SPONS_LABEL = { confirmed: "Sponsorship confirmed", refused: "Sponsorship refused", not_mentioned: "Sponsorship not mentioned" };
+export const SPONS_LABEL = { confirmed: "Visa or relocation help", refused: "Sponsorship refused", not_mentioned: "Sponsorship not mentioned" };

@@ -3,17 +3,17 @@
 import { DEFAULT_SETTINGS } from "../core/defaults.js";
 import { validateProfile, profileSearchHash } from "../core/profile.js";
 import { elsewhere } from "../core/places.js";
-import { titleMatch, alreadyApplied } from "../core/filters.js";
-import { analyze } from "../core/analyze.js";
-import { scoreJob } from "../core/score.js";
-import { jobKey, upsert, listingId } from "../core/dedupe.js";
+import { titleMatch, alreadyApplied, notReal } from "../core/filters.js";
+import { analyze, READER } from "../core/analyze.js";
+import { scoreJob, scoreSaved } from "../core/score.js";
+import { jobKey, roleId, upsert, listingId } from "../core/dedupe.js";
 import { extractSkills } from "../core/skills.js";
 import { historyStats, applyPersonal } from "../core/personal.js";
 import { topTerms, seedsFrom } from "../core/likeness.js";
 import { rememberLogos } from "../core/logos.js";
 import { bestUrl, wantsDirect, knownBoards, missKey } from "../core/direct.js";
 import { normCompany } from "../core/filters.js";
-import { isClosed, linkedinChecks } from "../core/closed.js";
+import { isClosed, hideOff, linkedinChecks } from "../core/closed.js";
 import { loadIndexes } from "../sync/registers.js";
 
 // job feeds first: one request returns many roles, so the first matches show up early
@@ -62,6 +62,9 @@ export async function startRun(db, deps, { onlyProfileId, days } = {}) {
     const ids = linkedinChecks(await db.allJobs(), new Map((await db.allListings()).map((l) => [l.id, l])), now);
     await db.enqueue(runId, ids.map((sourceId) => ({ id: `linkedin|check|${sourceId}`, profileId: checker.id, source: "linkedin", kind: "check", params: { sourceId }, runId })));
   }
+  // roles whose description was never read (over the limit, or the page didn't load), or was read by older rules
+  const reads = await toRead(db, deps.sources);
+  if (reads.length && profiles[0]) await db.enqueue(runId, reads.map((l) => ({ id: `${l.source}|read|${l.sourceId}`, profileId: profiles[0].id, source: l.source, kind: "read", params: { id: l.id }, runId })));
   // roles already saved whose LinkedIn page is still in the way
   if (deps.sources.boards && profiles[0]) {
     const misses = (await db.getMeta("directMiss")) || {};
@@ -71,6 +74,16 @@ export async function startRun(db, deps, { onlyProfileId, days } = {}) {
   await db.putRun(run);
   await db.setMeta("activeRun", runId);
   return runId;
+}
+
+const MAX_READS = 60, READ_TRIES = 3; // descriptions caught up on per run, and tries before giving up on one
+const ONE_BY_ONE = new Set(["linkedin", "relocateme", "remoterocketship"]); // the others send descriptions along with the list
+async function toRead(db, sources) {
+  const jobs = new Map((await db.allJobs()).map((j) => [j.key, j]));
+  return (await db.allListings()).filter((l) => ONE_BY_ONE.has(l.source) && sources[l.source] && !l.goneAt && (l.readTries || 0) < READ_TRIES)
+    .map((l) => [l, jobs.get(l.jobKey)])
+    .filter(([l, j]) => j && !j.closedAt && !hideOff(j) && ["new", "clicked", "shortlisted"].includes(j.status) && (l.thin ? !j.analysis?.read : !(j.analysis?.v >= READER)))
+    .sort((a, b) => (b[1].status === "shortlisted") - (a[1].status === "shortlisted") || b[1].score - a[1].score).slice(0, MAX_READS).map(([l]) => l);
 }
 
 const MAX_DIRECT = 40; // employer-board lookups per run
@@ -94,9 +107,34 @@ async function applyPresence(db, run, changes, now) {
     if (!job) continue;
     const closed = isClosed(await db.listingsFor(key));
     if (closed === !!job.closedAt) continue;
-    await db.putJob({ ...job, closedAt: closed ? iso(now) : null });
+    await db.patchJobs([[key, { closedAt: closed ? iso(now) : null }]]);
     if (closed) run.closed = (run.closed || 0) + 1;
   }
+}
+
+// what tada makes of one listing: the ad's text judged by the rules, plus the points that come from you
+function judge(deps, settings, applied, now, l, desc, profile, match) {
+  const analysis = { ...analyze(`${l.title}\n${desc}`, l.location, profile.boostWords, settings.home, { remote: l.remote }), read: !!desc };
+  if (desc) { analysis.skills = extractSkills(`${l.title}\n${desc}`, settings.extraSkills || []); analysis.terms = topTerms(`${l.title}\n${desc}`); }
+  return personal(deps, settings, applied, now, l, { ...scoreJob({ title: l.title, location: l.location, description: desc }, analysis, profile, match, settings.weights), analysis }, profile);
+}
+function personal(deps, settings, applied, now, l, scored, profile) {
+  deps._stats[profile.id] ||= historyStats(applied, profile);
+  const p = applyPersonal({ company: l.company, title: l.title, location: l.location, score: scored.total, breakdown: scored.breakdown, analysis: scored.analysis, key: l.jobKey }, { stats: deps._stats[profile.id], watchlist: settings.watchlist || [], profile, sponsors: deps._sponsors, home: settings.home, age: settings.visaAge, now, likes: deps._likes }, settings.weights);
+  return { ...scored, total: p.score, breakdown: p.breakdown, visaCountry: p.visaCountry };
+}
+
+async function readOne(db, deps, run, item, settings, source, now) {
+  const l = await db.getListing(item.params.id), job = l && await db.getJob(l.jobKey);
+  if (!job) return;
+  const desc = (await source.describe(l, deps.http)) || "";
+  if (!desc) { await db.putListing({ ...l, readTries: (l.readTries || 0) + 1 }); return; }
+  const mine = Object.values(run.profiles).filter((p) => titleMatch(job.title, p)).sort((a, b) => job.profileIds.includes(b.id) - job.profileIds.includes(a.id))[0];
+  if (!mine) return;
+  const s = judge(deps, settings, deps._applied, now, l, desc, mine, titleMatch(job.title, mine));
+  await db.updateJob(job.key, (j) => j && { ...j, ...(l.apply ? { apply: l.apply } : {}), score: s.total, breakdown: s.breakdown, hardFail: s.hardFail, analysis: s.analysis, visaCountry: s.visaCountry });
+  const { thin, readTries, ...rest } = l;
+  await db.putListing(rest);
 }
 
 const RETRIES = 2; // extra tries for a failed search, at the end of the run
@@ -107,9 +145,10 @@ async function processItem(db, deps, run, item, settings, boards) {
   const source = deps.sources[item.source];
   if (!ps || !profile || !source) return;
   // link lookups and "still open?" checks are extras: they don't decide whether the source finished its searches
-  const extra = item.kind === "direct" || item.kind === "check";
+  const extra = ["direct", "check", "read"].includes(item.kind);
   if (ps.stopped) { if (!extra) ps.done++; return; }
   const now = deps.now();
+  if (item.kind === "read") return readOne(db, deps, run, item, settings, source, now);
   const ctx = { profile, since: ps.since, now, boards };
   const res = await source.run(item, deps.http, ctx);
   res.listings ||= [];
@@ -139,39 +178,36 @@ async function processItem(db, deps, run, item, settings, boards) {
   const applied = deps._applied;
   for (const l of res.listings) {
     const match = titleMatch(l.title, profile);
-    if (!match || elsewhere(l.location, profile.locations) || alreadyApplied(l.company, l.title, applied)) continue;
-    const key2 = jobKey(l.company, l.title, l.location);
+    if (!match || notReal(l.company) || elsewhere(l.location, profile.locations) || alreadyApplied(l.company, l.title, applied, { location: l.location, now })) continue;
+    const rid = roleId(l.company, l.title, l.location), known = await db.getListing(listingId(l));
+    // the role as saved, even if another site wrote its place differently
+    const key2 = (known && await db.getJob(known.jobKey) ? known.jobKey : null) || (rid && deps._roles.get(rid)) || (rid ? jobKey(l.company, l.title, l.location) : `${listingId(l)}|${jobKey(l.company, l.title, l.location)}`);
     const existing = await db.getJob(key2);
-    const known = await db.getListing(listingId(l));
-    let scored;
-    if (known && existing && !known.thin) {
-      scored = { total: existing.score, breakdown: existing.breakdown, hardFail: existing.hardFail, analysis: existing.analysis };
+    let scored, thin = false;
+    if (known && existing && !known.thin && (existing.analysis?.v >= READER || !existing.analysis)) {
+      scored = existing.profileIds.includes(profile.id) ? { total: existing.score, breakdown: existing.breakdown, hardFail: existing.hardFail, analysis: existing.analysis }
+        : personal(deps, settings, applied, now, { ...l, jobKey: key2 }, scoreSaved(existing, profile, settings), profile);
     } else {
       let desc = l.description || "";
       if (!desc && run.describeCount[profile.id] < settings.maxDescribe) {
         run.describeCount[profile.id]++;
         desc = (await source.describe(l, deps.http)) || "";
       }
-      const analysis = analyze(`${l.title}\n${desc}`, l.location, profile.boostWords, settings.home);
-      if (desc) { analysis.skills = extractSkills(`${l.title}\n${desc}`, settings.extraSkills || []); analysis.terms = topTerms(`${l.title}\n${desc}`); }
-      scored = { ...scoreJob({ title: l.title, description: desc }, analysis, profile, match, settings.weights), analysis };
+      thin = !desc;
+      scored = judge(deps, settings, applied, now, { ...l, jobKey: key2 }, desc, profile, match);
     }
-    if (!(known && existing && !known.thin)) {
-      deps._stats[profile.id] ||= historyStats(applied, profile);
-      const p = applyPersonal({ key: key2, company: l.company, title: l.title, location: l.location, score: scored.total, breakdown: scored.breakdown, analysis: scored.analysis }, { stats: deps._stats[profile.id], watchlist: settings.watchlist || [], profile, sponsors: deps._sponsors, home: settings.home, age: settings.visaAge, now, likes: deps._likes }, settings.weights);
-      scored = { ...scored, total: p.score, breakdown: p.breakdown };
-    }
-    const { job, isNew } = upsert(existing, l, scored, profile.id, iso(now));
-    await db.putJob(job);
+    // read the role again only now: you may have changed it while the ad was loading
+    let isNew = false;
+    const job = await db.updateJob(key2, (cur) => { const r = upsert(cur, l, scored, profile.id, iso(now)); isNew = r.isNew; const { offTarget, ...j } = r.job; return { ...j, key: key2 }; });
+    if (rid) deps._roles.set(rid, key2);
     const { description, ...rest } = l;
-    await db.putListing({ ...rest, id: listingId(l), jobKey: job.key, firstSeen: known?.firstSeen || iso(now), lastSeen: iso(now) });
+    await db.putListing({ ...rest, id: listingId(l), jobKey: key2, firstSeen: known?.firstSeen || iso(now), lastSeen: iso(now), ...(thin ? { thin: true, readTries: known?.readTries || 0 } : {}) });
     // the link that opens: the employer's page where there is one, LinkedIn for Easy Apply
     if (l.apply) job.apply = l.apply;
-    const url = bestUrl(job, new Map((await db.listingsFor(job.key)).map((x) => [x.id, x.url])));
-    if (url !== job.url || l.apply) await db.putJob({ ...job, url });
-    if (wantsDirect({ ...job, url }, boards, deps._misses, now)) await queueDirect(db, run, job, profile.id, boards);
+    const all = await db.listingsFor(job.key), url = bestUrl(job, new Map(all.map((x) => [x.id, x.url])));
     // listed again: a closed role may be open after all
-    if (job.closedAt && !isClosed(await db.listingsFor(job.key))) await db.putJob({ ...job, url, closedAt: null });
+    await db.patchJobs([[job.key, { url, ...(l.apply ? { apply: l.apply } : {}), ...(job.closedAt && !isClosed(all) ? { closedAt: null } : {}) }]]);
+    if (wantsDirect({ ...job, url }, boards, deps._misses, now)) await queueDirect(db, run, job, profile.id, boards);
     if (isNew && !run.newJobKeys.includes(job.key)) { run.newJobKeys.push(job.key); ps.newJobs++; }
   }
   if (res.board) {
@@ -187,7 +223,8 @@ async function processItem(db, deps, run, item, settings, boards) {
       const id = listingId(listing), { description, ...rest } = listing;
       await db.putListing({ ...rest, id, jobKey, firstSeen: iso(now), lastSeen: iso(now) });
       const next = { ...job, listingIds: [...new Set([...job.listingIds, id])] };
-      await db.putJob({ ...next, url: bestUrl(next, new Map((await db.listingsFor(jobKey)).map((x) => [x.id, x.url]))) });
+      const urls = new Map((await db.listingsFor(jobKey)).map((x) => [x.id, x.url]));
+      await db.updateJob(jobKey, (j) => j && { ...j, listingIds: next.listingIds, url: bestUrl({ ...j, listingIds: next.listingIds }, urls) });
       // that company's board is worth searching from now on
       const all = await db.getBoards();
       if (!all.some((b) => b.kind === board.kind && (b.slug === board.slug || b.name === board.name))) { const b = { ...board, found: true }; await db.replaceBoards([...all, b]); boards.push(b); }
@@ -195,7 +232,7 @@ async function processItem(db, deps, run, item, settings, boards) {
   }
   if (res.check) {
     const l = await db.getListing(res.check.id);
-    if (l && res.check.apply) { const j = await db.getJob(l.jobKey); if (j && !j.apply) await db.putJob({ ...j, apply: res.check.apply }); }
+    if (l && res.check.apply) { await db.updateJob(l.jobKey, (j) => (j && !j.apply ? { ...j, apply: res.check.apply } : null)); }
     if (l) await applyPresence(db, run, [{ listing: l, gone: res.check.gone }], now);
   }
   if (!extra) ps.done++;
@@ -240,6 +277,8 @@ export async function tick(db, deps, budgetMs = 20000) {
   const boards = await db.getBoards();
   deps._applied = await db.getApplied();
   deps._stats = {};
+  deps._roles = new Map();
+  for (const j of await db.allJobs()) { const id = roleId(j.company, j.title, j.location); if (id && !deps._roles.has(id)) deps._roles.set(id, j.key); }
   deps._misses = (await db.getMeta("directMiss")) || {};
   deps._listings = new Map();
   for (const l of await db.allListings()) { const k = `${l.source}|${l.company}`; if (!deps._listings.has(k)) deps._listings.set(k, []); deps._listings.get(k).push(l); }

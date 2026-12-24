@@ -51,7 +51,8 @@ export function mergeFieldLevel(local, sheet, nowIso) {
   return { job, changed };
 }
 
-export function planWrites(jobs, rows) {
+// merged: old key -> key of the role it was merged into
+export function planWrites(jobs, rows, merged = {}) {
   const at = new Map();
   rows.forEach((r, i) => { if (i > 0 && r[I._key]) at.set(r[I._key], i + 1); });
   const updates = [], appends = [];
@@ -61,7 +62,8 @@ export function planWrites(jobs, rows) {
     if (!idx) appends.push(row);
     else if (JSON.stringify(rows[idx - 1].map(String)) !== JSON.stringify(row.map(String))) updates.push({ rowIndex: idx, values: row });
   }
-  return { updates, appends };
+  const clears = [...at].filter(([k]) => merged[k]).map(([, i]) => i);
+  return { updates, appends, clears };
 }
 
 // ---- Google APIs (run only inside Chrome) ----
@@ -109,7 +111,12 @@ export async function sync(db) {
   const got = await call("GET", `${API}/${sheetId}/values/Results!A1:${String.fromCharCode(64 + HEADERS.length)}`);
   const rows = got.values || [HEADERS];
   const byKey = new Map(rows.slice(1).map((r) => [r[I._key], fromRow(r)]));
-  const now = new Date().toISOString();
+  const now = new Date().toISOString(), merged = (await db.getMeta("merged")) || {};
+  // a status or note you typed on a duplicate's row belongs to the role it was merged into
+  for (const [old, key] of Object.entries(merged)) {
+    const row = byKey.get(old), keep = byKey.get(key);
+    if (row && (STATUSES.includes(row.status) && row.status !== "new" || row.notes)) await db.updateJob(key, (j) => j && j.status === "new" && !j.notes && (!keep || keep.status === "new") ? { ...j, status: STATUSES.includes(row.status) ? row.status : j.status, statusAt: now, notes: row.notes, notesAt: now } : null);
+  }
   const jobs = [];
   for (let j of await db.allJobs()) {
     const sheet = byKey.get(j.key);
@@ -117,13 +124,14 @@ export async function sync(db) {
     else j = { ...j, sync: { ...(j.sync || {}), status: j.status, notes: j.notes } };
     jobs.push(j);
   }
-  await db.putJobs(jobs);
+  await db.patchJobs(jobs.map((j) => [j.key, { sync: j.sync, status: j.status, statusAt: j.statusAt, history: j.history, notes: j.notes, notesAt: j.notesAt }]));
   jobs.sort((a, b) => b.score - a.score);
-  const { updates, appends } = planWrites(jobs, rows);
+  const { updates, appends, clears } = planWrites(jobs, rows, merged);
   const L = String.fromCharCode(64 + HEADERS.length);
   for (let i = 0; i < updates.length; i += 500) {
     await call("POST", `${API}/${sheetId}/values:batchUpdate`, { valueInputOption: "RAW", data: updates.slice(i, i + 500).map((u) => ({ range: `Results!A${u.rowIndex}:${L}${u.rowIndex}`, values: [u.values] })) });
   }
+  if (clears.length) await call("POST", `${API}/${sheetId}/values:batchClear`, { ranges: clears.map((i) => `Results!A${i}:${L}${i}`) });
   for (let i = 0; i < appends.length; i += 1000) {
     await call("POST", `${API}/${sheetId}/values/Results!A1:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, { values: appends.slice(i, i + 1000) });
   }

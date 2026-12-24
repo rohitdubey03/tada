@@ -1,7 +1,7 @@
 // Official visa-sponsor registers: parsing, matching a company to them, and the score signal.
 // UK: Home Office register of licensed sponsors (CSV). Netherlands: IND public register of recognised
 // sponsors (HTML table). US: USCIS H-1B Employer Data Hub annual files (CSV).
-import { countryIn } from "./places.js";
+import { mainCountry } from "./places.js";
 
 const SUFFIX = /(?<![\p{L}\p{N}])(gmbh|ltd|limited|inc|llc|plc|ag|se|bv|b\.v\.|n\.v\.|nv|oü|ou|s\.a\.|sa|srl|pte|pvt|private|corporation|corp|company|co|l\.l\.c\.|lp|llp|uk|usa|us)(?![\p{L}\p{N}])\.?/giu;
 export const nameWords = (s) => String(s || "").toLowerCase().replace(/&/g, " and ").replace(SUFFIX, " ").split(/[^\p{L}\p{N}]+/u).filter(Boolean);
@@ -103,7 +103,7 @@ export function matchCompany(company, index) {
 
 // The signal: only when the job is in that register's country and the user doesn't live there.
 export function sponsorSignal(job, indexes, home, W) {
-  const c = countryIn(job.location || "");
+  const c = (job.visaCountry || mainCountry(job.location));
   if (!c || c === home?.country) return null;
   const id = Object.keys(REGISTERS).find((k) => REGISTERS[k].country === c);
   if (!id || !indexes?.[id]) return null;
@@ -111,6 +111,6 @@ export function sponsorSignal(job, indexes, home, W) {
   if (!m) return null;
   const R = REGISTERS[id];
   const what = id === "us" ? `${R.short} (${m.count} H-1B petitions approved)` : R.short;
-  return { signal: `${what}${m.how === "starts" ? ", name match" : ""}`, points: m.how === "exact" ? W.licensedSponsor : Math.ceil(W.licensedSponsor / 2),
+  return { signal: `${what}${m.how === "starts" ? ", name match" : ""}`, points: job.analysis?.sponsorship === "refused" ? 0 : m.how === "exact" ? W.licensedSponsor : Math.ceil(W.licensedSponsor / 2),
     evidence: `${R.label}: “${m.name}”`, personal: true, source: "register" };
 }

@@ -78,6 +78,6 @@ test("one combined signal: sponsor and pay", () => {
   assert.ok(!de, "Germany below the Blue Card limit isn't a dead end, so no points either way");
   assert.equal(s(J("Product Analyst", "Berlin", "€60k-€70k", "EUR")).visa, "pay");
   const no = s(J("Product Analyst", "London", "£55k-£65k", "GBP", { sponsorship: "refused" }));
-  assert.equal(no.visa, "refused"); assert.equal(no.points, W.licensedSponsor);
+  assert.equal(no.visa, "refused"); assert.equal(no.points, 0, "a sponsor that says no for this role earns nothing");
   assert.equal(s(J("Product Analyst", "Paris", null)), null);
 });

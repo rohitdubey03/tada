@@ -20,7 +20,7 @@ export const workable = {
       const listings = (j.jobs || []).map((x) => {
         const l = x.location || {};
         const loc = [l.city, l.countryName].filter(Boolean).join(", ");
-        return [{ source: "workable", sourceId: String(x.id), title: x.title, company: x.company?.title || "", logo: logoUrl(x.company?.logo, x.company?.image), location: loc,
+        return [{ source: "workable", ...(x.workplace ? { remote: x.workplace === "remote" } : {}), sourceId: String(x.id), title: x.title, company: x.company?.title || "", logo: logoUrl(x.company?.logo, x.company?.image), location: loc,
           url: x.url || "", postedDate: isoDate(x.created), description: stripHtml(x.description || "") }, x.workplace === "remote"];
       }).filter(([l, remote]) => (!l.postedDate || l.postedDate >= since) && locationOk(l.location, remote, ctx.profile)).map(([l]) => l);
       const next = j.nextPageToken ? [item({ id: it.profileId }, it.params.kw, j.nextPageToken)] : [];

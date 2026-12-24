@@ -2,7 +2,7 @@ import { db, h, icon, send, ago, toast, seg, themeButton, SOURCE_LABEL } from ".
 import { mascot } from "./mascot.js";
 import { followUpDue } from "../src/core/personal.js";
 import { needsWelcome } from "../src/core/welcome.js";
-import { hideClosed } from "../src/core/closed.js";
+import { hideClosed, hideOff } from "../src/core/closed.js";
 
 const app = document.getElementById("app");
 const tada = mascot("idle", 34);
@@ -17,7 +17,7 @@ const RANGES = [["", "Since last"], ["1", "24 h"], ["3", "3 days"], ["7", "7 day
 async function counts() {
   const jobs = await (await db).allJobs();
   const c = { new: 0, clicked: 0, applied: 0 };
-  for (const j of jobs) if (!j.hardFail?.length && !hideClosed(j) && c[j.status] !== undefined) c[j.status]++;
+  for (const j of jobs) if (!j.hardFail?.length && !hideClosed(j) && !hideOff(j) && c[j.status] !== undefined) c[j.status]++;
   for (const j of jobs) if (["assessment", "interview", "offer"].includes(j.status)) c.applied++;
   const days = ((await (await db).getMeta("settings")) || {}).followUpDays ?? 7;
   c.followUp = jobs.filter((j) => followUpDue(j, Date.now(), days) != null).length;
