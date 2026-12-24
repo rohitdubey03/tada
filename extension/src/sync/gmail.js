@@ -27,8 +27,7 @@ export async function applyMails(db, mails, nowIso = new Date().toISOString()) {
     const entry = { id, at: m.at, seenAt: nowIso, from: m.from || m.email, quote: d.quote, status: d.status };
     if (d.action === "set") {
       const i = jobs.findIndex((j) => j.key === d.key), job = jobs[i];
-      jobs[i] = { ...withHistory(job, d.status, m.at), prevStatus: job.status };
-      await db.putJob(jobs[i]);
+      jobs[i] = await db.updateJob(d.key, (j) => j && { ...withHistory(j, d.status, m.at), prevStatus: j.status });
       Object.assign(entry, { key: d.key, prev: job.status });
       done.push({ ...entry, job: jobs[i] });
     } else Object.assign(entry, { keys: d.keys, pending: true });
@@ -45,8 +44,7 @@ export async function applyMails(db, mails, nowIso = new Date().toISOString()) {
 export async function undoMail(db, id) {
   const log = (await db.getMeta("mailLog")) || [], e = log.find((x) => x.id === id);
   if (!e || e.pending || e.undone) return false;
-  const job = await db.getJob(e.key);
-  if (job && job.status === e.status) await db.putJob({ ...job, status: e.prev, statusAt: new Date().toISOString(), history: (job.history || []).filter((h) => !(h.status === e.status && h.at === e.at)) });
+  await db.updateJob(e.key, (job) => (job && job.status === e.status ? { ...job, status: e.prev, statusAt: new Date().toISOString(), history: (job.history || []).filter((h) => !(h.status === e.status && h.at === e.at)) } : null));
   e.undone = true; await db.setMeta("mailLog", log);
   return true;
 }
@@ -58,7 +56,7 @@ export async function answerMail(db, id, key, status) {
   e.pending = false;
   if (status) {
     const job = await db.getJob(key);
-    if (job) { Object.assign(e, { key, status, prev: job.status }); await db.putJob(withHistory(job, status, e.at)); }
+    if (job) { Object.assign(e, { key, status, prev: job.status }); await db.updateJob(key, (j) => j && withHistory(j, status, e.at)); }
   } else e.ignored = true;
   await db.setMeta("mailLog", log);
   return true;

@@ -11,28 +11,30 @@ const short = (s) => s.slice(0, 200);
 
 // ---- visa and relocation ----
 const VISA_HELP = /\bvisa (sponsorship|support|assistance|help)|\bsponsor(ing|s|ship)?\b.{0,40}\b(visas?|work permits?|work authori[sz]ation|for this (role|position)|at this time)\b|\b(offer|provid\w+|require|need|without|available)\b.{0,30}\b(visa |work )?sponsorship\b|\bsponsorship (is |of )/i;
-const MOVE_HELP = /\brelocation (package|support|assistance|bonus|allowance|budget|help|expenses?)\b|\brelocation to \p{Lu}|\b(help|assist|support)\w*\b.{0,25}\brelocat\w+/iu;
+const MOVE_HELP = /\brelocation[- ](package|support|assistance|bonus|allowance|budget|help|expenses?)\b|\brelocation to \p{Lu}|\b(help|assist|support)\w*\b.{0,25}\brelocat\w+/iu;
 const NOT_VISA = /\b(executive|event|project|programme?|senior|stakeholder|gain|customer) sponsorship\b/i;
-const HAVE_RIGHT = /\b(right to work|(legally |already )*(eligible|authori[sz]ed|entitled|permitted) to work|work authori[sz]ation|valid work permit|citizenship)\b/i;
-const MUST = /\b(must|need(s|ed)?|require[sd]?|only|already|existing|have|having|hold|holding|with|valid|independent|legally)\b/i;
-const SOFT = /\b(prioriti[sz]\w*|prefer\w*|ideally|encourage\w*|particularly|proof of|show|verify|verification|checks?|documents?|regardless|e-verify|equal|if you)\b/i;
+const HAVE_RIGHT = /\b(right to work|(legally |already )*(eligible|authori[sz]ed|entitled|permitted) to work|work authori[sz]ation|valid work permit|(US|U\.S\.|UK|EU|British|German|French|Dutch|Australian) citizen(ship|s)?)\b/i;
+const MUST = /\b(must|need(s|ed)?|require[sd]?|only|already|existing|have|having|hold|holding|with|valid|independent|legally|obtain)\b/i;
+const SOFT = /\b(prioriti[sz]\w*|prefer\w*|ideally|encourage\w*|particularly|proof of|show|verify|verification|checks?|documents?|regardless|e-verify|equal|if you|regard|race|discriminat\w*|may require|export)\b/i;
+const outside = (c) => { const o = c.replace(/\([^)]*\)/g, " "); return VISA_HELP.test(o) || MOVE_HELP.test(o) ? o : c; };   // "we can sponsor for the UK (not Spain)"
+export const PROOF_ONLY = SOFT;
 function visaOf(cs) {
   let yes, move, no;
   for (const c of cs) {
     if (/\?$/.test(c)) continue;                                   // "will you require sponsorship?"
-    const help = VISA_HELP.test(c) && !NOT_VISA.test(c), m = c.match(MOVE_HELP), neg = NOT.test(c);
+    const help = VISA_HELP.test(c) && !NOT_VISA.test(c), m = c.match(MOVE_HELP), neg = NOT.test(outside(c));
     if (help && /\bprioriti[sz]/i.test(c)) continue;
     if (help && neg) no ||= c;
     else if (help) yes ||= c;
     else if (m && !neg) move ||= c;
     else if (HAVE_RIGHT.test(c) && MUST.test(c) && !SOFT.test(c)) no ||= c;
   }
-  return yes ? ["confirmed", yes] : no ? ["refused", no] : move ? ["confirmed", move] : ["not_mentioned", null];
+  return yes ? ["confirmed", yes, "visa"] : no ? ["refused", no] : move ? ["confirmed", move, "relocation"] : ["not_mentioned", null];
 }
 
 // ---- remote ----
 const REMOTE_JOB = /#LI-Remote\b|\b(fully|100%|completely|entirely)[- ]remote\b|\b(role|position|job|opportunity) (is|can be|will be)( done| performed| a)?( fully| 100%| completely)? remote\b|\bremote (role|position|job|opportunity)\b|\bwork(ing)? (fully )?remotely from\b|\bwork from anywhere\b/i;
-const PERK = /\b(polic\w+|weeks?|days?|months?|per year|a year|scheme|perks?|benefit|allowance|abroad|may be|workers)\b/i;
+const PERK = /\b(polic\w+|weeks?|days?|months?|per year|a year|scheme|perks?|benefit|allowance|abroad|may be|workers|option|leave|teams?)\b/i;
 const OFFICE = /\b(hybrid|office-first|in[- ]office|days? (a|per) week|on-?site|based in our)\b/i;
 const ANYWHERE = /\banywhere in the world\b|\bwork(ing)? from anywhere\b|\bfrom any (country|location)\b|\b(hire|hiring|remote)\b.{0,25}\b(worldwide|globally|anywhere|any country)\b|\b(worldwide|global)[- ]remote\b/i;
 const US_ONLY = /\b401\s?\(?k\)?|\b(US|U\.S\.|USA)[- ]based\b|\b(within|in|across) the (U\.S\.|US|United States)\b.{0,30}\bonly\b/;
@@ -42,7 +44,7 @@ function remoteOf(cs, location, home, local, flag) {
   let said = null;
   if (flag !== true && !inPlace) {
     if (flag === false) return null;                               // the job board itself says it isn't remote
-    said = cs.find((c) => REMOTE_JOB.test(c) && !NOT.test(c) && !OFFICE.test(c) && !(PERK.test(c) && !/\bfully|100%/i.test(c))) || null;
+    said = cs.find((c) => REMOTE_JOB.test(c) && !NOT.test(c) && !OFFICE.test(c) && !(PERK.test(c) && !/\b(role|position|job|LI-remote)\b/i.test(c))) || null;
     if (!said) return null;
   }
   const wide = cs.find((c) => ANYWHERE.test(c) && !NOT.test(c) && !PERK.test(c));
@@ -77,7 +79,7 @@ function languagesOf(cs) {
   const out = [];
   for (const c of cs) {
     const found = [...new Set([...c.matchAll(LANG)].map((m) => cap(m[1])))];
-    if (!found.length || c.length > 400) continue;
+    if (!found.length || c.length > 400 || /\b(courses?|classes|lessons)\b/i.test(c)) continue;
     // a comma can separate a need from a wish: "Fluent in English, German is an advantage"
     if (OPTIONAL.test(c) || !NEEDS.some((r) => r.test(c))) continue;
     const either = /\bor\b|\/|at least one|one of/i.test(c);
@@ -144,7 +146,7 @@ const hasWord = (text, w) => new RegExp(`(?<![\\p{L}\\p{N}])${escRe(w.trim())}(?
 export function analyze(text, location = "", boostWords = [], home = null, { remote } = {}) {
   text = text || ""; location = location || "";
   const cs = clauses(text), evidence = {}, local = isLocal(location, home);
-  const [sponsorship, why] = visaOf(cs);
+  const [sponsorship, why, help] = visaOf(cs);
   if (why) evidence.sponsorship = short(why);
   const r = remoteOf(cs, location, home, local, remote);
   let workMode = "unclear";
@@ -157,9 +159,27 @@ export function analyze(text, location = "", boostWords = [], home = null, { rem
   if (written && !languages.some((l) => l.split(" or ").includes(written))) languages.push(written);
   if (written) evidence.adLanguage = `The ad is written in ${written}`;
   // languages spoken where you live aren't a barrier
-  const own = new Set(localLanguages(home)); languages = languages.filter((l) => !l.split(" or ").some((x) => own.has(x)));
+  const own = new Set([...localLanguages(home), ...(home?.languages || [])]); languages = languages.filter((l) => !l.split(" or ").some((x) => own.has(x)));
   if (languages.length) evidence.languages = languages;
 
   const said = cs.filter((c) => !NOT.test(c)).join("\n");
-  return { v: READER, workMode, sponsorship, languages, years: yearsOf(cs), salary: payOf(text, location), boosts: boostWords.filter((w) => w.trim() && hasWord(said, w)), evidence, local };
+  return { v: READER, workMode, sponsorship, ...(help ? { help } : {}), languages, years: yearsOf(cs), salary: payOf(text, location), boosts: boostWords.filter((w) => w.trim() && hasWord(said, w)), evidence, local };
+}
+
+// A role read by older rules, whose full ad isn't kept: judge again the sentence that was. It's read in full when the ad is seen again.
+export function reread(a, location, home) {
+  if (!a || a.v >= READER) return a;
+  const local = isLocal(location, home), out = { ...a, evidence: { ...a.evidence }, local };
+  if (a.sponsorship === "confirmed" && a.evidence?.sponsorship) {
+    const [s, why, help] = visaOf(clauses(a.evidence.sponsorship)); out.sponsorship = s;
+    if (help) out.help = help;
+    if (!why) delete out.evidence.sponsorship;
+  }
+  if (/^remote/.test(a.workMode || "") || a.workMode === "visa_or_relocation") {
+    const r = remoteOf(clauses(a.evidence?.remote), location || "", home, local);
+    out.workMode = r ? r[0] : out.sponsorship === "confirmed" && !local ? "visa_or_relocation" : local ? "local" : "unclear";
+    if (!r) delete out.evidence.remote;
+  }
+  if (a.salary?.text) out.salary = payOf(`Pay: ${a.salary.text}`, location || "");
+  return out;
 }

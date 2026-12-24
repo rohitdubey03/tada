@@ -11,9 +11,10 @@ import { saveResume, removeResume } from "../src/resume.js";
 import { extractSkills } from "../src/core/skills.js";
 import { historyStats } from "../src/core/personal.js";
 import { COUNTRY_NAMES, findCountry, guessCountry } from "../src/core/places.js";
+import { hideOff } from "../src/core/closed.js";
 import { REGISTERS } from "../src/core/sponsors.js";
 import { registerStatus } from "../src/sync/registers.js";
-import { rescorePersonal } from "../src/run/rescore.js";
+import { rescorePersonal, rescoreAll, repairSaved } from "../src/run/rescore.js";
 import { seedFromJD, profileFromSeed, titleVariants } from "../src/core/likeness.js";
 const tada = mascot("idle", 30);
 
@@ -53,7 +54,7 @@ function openProfile(p) {
       field("Locations", `Countries or cities you want to work in. For remote roles add Remote worldwide${settings.home?.country ? `, Remote ${settings.home.country}` : ""} or Remote Europe.`, ta("locations", "Germany, Netherlands, Remote worldwide")),
       field("Work mode", null, seg([["any", "Any"], ["remote", "Remote"], ["visa_or_relocation", "Visa / relocation"], ["onsite_local", "Local"]], out.workMode, (v) => { out.workMode = v; })),
       field("Seniority", null, seg([["any", "Any"], ["mid", "Mid"], ["senior_plus", "Senior+"]], out.seniority, (v) => { out.seniority = v; })),
-      field("Minimum salary", "Roles that state a lower salary lose points.", h("div.row", inp("salaryFloor", { type: "number", style: "max-width:10rem" }), inp("salaryCurrency", { style: "max-width:6rem", placeholder: "USD" }))),
+      field("Minimum salary", "Roles whose top pay is lower lose points. Compared as yearly pay in this currency.", h("div.row", inp("salaryFloor", { type: "number", style: "max-width:10rem" }), inp("salaryCurrency", { style: "max-width:6rem", placeholder: "USD" }))),
       field("Remote roles limited to another region", "Don't take points off them", sw(() => out.acceptRegionRemote, (v) => { out.acceptRegionRemote = v; }), true),
       field("Take points off if the description requires", null, ta("excludeRequirements", "right to work in, security clearance")),
       field("Boost words", "Each one found adds a point, up to the cap in Scoring.", ta("boostWords", "relocation, visa sponsorship")),
@@ -66,7 +67,8 @@ function openProfile(p) {
           out.updatedAt = new Date().toISOString();
           const r = validateProfile(out);
           if (!r.ok) { errs.replaceChildren(h("div.banner.err", ...r.errors.map((x) => h("div", x)))); return; }
-          await d.putProfile(r.profile); await d.setMeta("profileReviewed", true); closeDrawer(); toast("Profile saved"); render();
+          await d.putProfile(r.profile); await d.setMeta("profileReviewed", true); await rescoreAll(d); closeDrawer();
+          const off = (await d.allJobs()).filter(hideOff).length; toast(`Profile saved${off ? `. ${off} saved role${off === 1 ? "" : "s"} no longer fit, so they're hidden on the dashboard` : ""}`); render();
         } }, "Save profile"))));
   scrim.classList.add("open"); drawer.classList.add("open"); drawer.scrollTop = 0;
 }
@@ -82,7 +84,7 @@ async function profilesSec() {
         h("button.ghost", { onclick: () => openProfile(p) }, "Edit"),
         toggle(p.active, async (v) => { await d.putProfile({ ...p, active: v }); render(); }, "Active"),
         h("button.icon-btn", { title: "Duplicate", "aria-label": "Duplicate", onclick: async () => { await d.putProfile(validateProfile({ ...p, id: undefined, name: `${p.name} copy`, active: false }).profile); render(); } }, icon("copy")),
-        h("button.icon-btn", { title: "Delete", "aria-label": "Delete", onclick: async () => { if (confirm(`Delete “${p.name}”? Roles already found stay.`)) { await d.deleteProfile(p.id); render(); } } }, icon("trash"))))),
+        h("button.icon-btn", { title: "Delete", "aria-label": "Delete", onclick: async () => { if (confirm(`Delete “${p.name}”? Roles you opened, saved or applied to stay. Untouched ones that fit no other search are hidden.`)) { await d.deleteProfile(p.id); await rescoreAll(d); render(); } } }, icon("trash"))))),
       ps.length ? "" : h("div.empty", h("div.lbl", "No profiles"), h("button.ghost", { onclick: async () => { await d.putProfile(validateProfile(STARTER_PROFILE).profile); render(); } }, "Add the analytics starter"))),
     h("div", h("button.ghost", { onclick: () => openProfile({ ...validateProfile({ name: "x", keywords: "x", locations: "x" }).profile, name: "", keywords: [], locations: [], updatedAt: null }) }, icon("plus"), "New profile")));
 }
@@ -158,7 +160,7 @@ async function likesSec() {
   const jd = h("textarea.input", { rows: 6, placeholder: "Paste a job description you liked: the title on the first line, then the rest" });
   const label = h("input.input.sm", { placeholder: "Name it (optional), e.g. Fraud at Revolut", style: "flex:1" });
   let mkProfile = true;
-  const save = async (next) => { await saveSettings({ likes: next }, true); await rescorePersonal(d); render(); };
+  const save = async (next) => { await saveSettings({ likes: next }, true); await rescoreAll(d); render(); };
   const addJD = async () => {
     let seed;
     try { seed = seedFromJD(jd.value, label.value, settings.extraSkills || []); } catch (e) { toast(e.message); return; }
@@ -191,12 +193,12 @@ const SOURCE_INFO = [
   ["linkedin", "LinkedIn's public job search. LinkedIn's terms don't allow automated access, and too many requests can get your network blocked for a while."],
   ["arbeitnow", "Europe, mostly Germany. Has a visa sponsorship filter, which tada uses."],
   ["relocateme", "Only roles that come with relocation help. tada reads its public listing pages, about 120 roles."],
-  ["hnhiring", "The monthly Hacker News thread where startups post roles. Posts that mention visas are marked as sponsoring."],
+  ["hnhiring", "The monthly Hacker News thread where startups post roles. Posts marked VISA count as sponsoring."],
   ["himalayas", "Remote jobs, searched by your keywords"],
-  ["remotive", "Remote jobs in data and product"],
+  ["remotive", "Remote jobs in the categories closest to your keywords"],
   ["remoteok", "Remote jobs"],
   ["jobicy", "Remote jobs, searched by your keywords"],
-  ["weworkremotely", "Remote jobs in product, finance and other"],
+  ["weworkremotely", "Remote jobs in the categories closest to your keywords"],
   ["workingnomads", "Remote jobs"],
   ["workable", "Workable's job search across all companies on Workable"],
   ["remoterocketship", "Remote jobs open to your country, and worldwide"],
@@ -340,10 +342,11 @@ function locationSec() {
   const country = h("input.input", { list: "jf-countries", value: home.country || "", placeholder: "Start typing a country", autocomplete: "off" });
   const city = h("input.input", { value: home.city || "", placeholder: "Optional, e.g. Berlin" });
   const list = h("datalist", { id: "jf-countries" }, ...COUNTRY_NAMES.map((n) => h("option", { value: n })));
+  const langs = h("input.input", { value: csv(home.languages), placeholder: "Optional, e.g. French, German" });
   const save = async () => {
-    const c = findCountry(country.value);
+    const c = findCountry(country.value), languages = langs.value.split(/[,\n]/).map((x) => x.trim()).filter(Boolean).map((x) => x[0].toUpperCase() + x.slice(1).toLowerCase());
     if (!c) return toast("Pick a country from the list", true);
-    await saveSettings({ home: { country: c.name, city: city.value.trim() } }, true);
+    await saveSettings({ home: { country: c.name, city: city.value.trim(), ...(languages.length ? { languages } : {}) } }, true); await rescoreAll(d);
     toast(`Location saved: ${[city.value.trim(), c.name].filter(Boolean).join(", ")}`); render();
   };
   return section("location", "Where you live", "tada uses this to tell which remote roles are open to you (for example “Remote, APAC” for India, “Remote, EMEA” for Germany), and to treat jobs in your own country as local: no visa needed, and no penalty for the local language or work-permit wording.",
@@ -351,8 +354,9 @@ function locationSec() {
       home.guessed && home.country ? h("div.console-row", h("span.sub.warn", `Guessed from your computer's time zone: ${home.country}. Check it and save.`)) : "",
       field("Country", null, h("div", country, list)),
       field("City", "Counts as local even when a job doesn't name the country.", city),
+      field("Other languages you speak", "Roles that need one of these don't lose points. English is assumed.", langs),
       h("div", { style: "padding:.25rem 1rem 1rem" }, h("button.rec", { onclick: save }, "Save location")),
-      h("div.console-row", h("span.sub", "Applies to roles found from now on. Add “Remote ", home.country || "your country", "” to a profile's locations to search remote roles open to your country."))));
+      h("div.console-row", h("span.sub", "Add “Remote ", home.country || "your country", "” to a profile's locations to search remote roles open to your country."))));
 }
 
 function scheduleSec() {
@@ -377,10 +381,10 @@ const WEIGHT_LABEL = { titleExact: "Title matches a keyword", titlePartial: "Tit
   senior: "Senior title", noSponsorship: "Sponsorship refused", language: "Other language required", excludePhrase: "Unwanted requirement", belowSalary: "Salary below minimum", regionRemote: "Remote, region only",
   repliedBefore: "Company replied to you before", coldCompany: "Company never replied (3+ tries)", strongTitle: "Title type that gets replies", deadTitle: "Title type that never gets replies", watchlist: "Company on your watchlist", licensedSponsor: "Company on a visa sponsor register", visaPayClears: "Pay clears the visa limit", visaPayBelow: "Pay is under the visa limit", likeSeed: "Like a JD you added", likeShortlisted: "Like a role you shortlisted or applied to" };
 function scoringSec() {
-  return section("scoring", "Scoring", "Points each signal adds or removes. Applies to roles found from now on.",
+  return section("scoring", "Scoring", "Points each signal adds or removes. Saved roles are scored again when you change one.",
     h("div.console", ...Object.entries(settings.weights).map(([k, v]) =>
-      field(WEIGHT_LABEL[k] || k, null, h("input.input.sm.mono", { type: "number", value: v, style: "width:4.5rem;text-align:center", onchange: (e) => saveSettings({ weights: { ...settings.weights, [k]: Number(e.target.value) || 0 } }, true) }), true))),
-    h("div", h("button.ghost", { onclick: async () => { await saveSettings({ weights: { ...DEFAULT_WEIGHTS } }); render(); } }, icon("refresh"), "Reset to defaults")));
+      field(WEIGHT_LABEL[k] || k, null, h("input.input.sm.mono", { type: "number", value: v, style: "width:4.5rem;text-align:center", onchange: (e) => saveSettings({ weights: { ...settings.weights, [k]: Number(e.target.value) || 0 } }, true).then(() => rescoreAll(d)) }), true))),
+    h("div", h("button.ghost", { onclick: async () => { await saveSettings({ weights: { ...DEFAULT_WEIGHTS } }); await rescoreAll(d); render(); } }, icon("refresh"), "Reset to defaults")));
 }
 
 async function boardsSec() {
@@ -460,7 +464,7 @@ function backupSec() {
       const obj = JSON.parse(await file.files[0].text());
       const errs = validateBackup(obj); if (errs.length) return toast(errs.join("; "), true);
       if (!confirm(`Replace everything here with this backup (${(obj.jobs || []).length} roles, ${(obj.profiles || []).length} profiles)?`)) return;
-      await importBackup(d, obj); await send({ type: "settingsChanged" }).catch(() => {}); toast("Backup restored"); setTimeout(() => location.reload(), 600);
+      await importBackup(d, obj); await repairSaved(d); await send({ type: "settingsChanged" }).catch(() => {}); toast("Backup restored"); setTimeout(() => location.reload(), 600);
     } catch (e) { toast(`Couldn't read that file: ${e.message}`, true); }
   } });
   return section("backup", "Backup", null,

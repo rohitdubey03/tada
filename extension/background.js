@@ -14,8 +14,9 @@ import { isWatched, followUpDue } from "./src/core/personal.js";
 import { refreshRegisters } from "./src/sync/registers.js";
 import { buildDigest, findChatId, sendTelegram } from "./src/sync/telegram.js";
 import { sendWhatsApp, normPhone } from "./src/sync/whatsapp.js";
-import { rescorePersonal, archiveOldMismatches } from "./src/run/rescore.js";
+import { rescorePersonal, rescoreAll, repairSaved } from "./src/run/rescore.js";
 import { applyMails, undoMail, pollFeed } from "./src/sync/gmail.js";
+import { hideOff } from "./src/core/closed.js";
 import { withApplyLink } from "./src/core/direct.js";
 import { needsWelcome } from "./src/core/welcome.js";
 import { fillAllowed, ATS_HOST } from "./src/core/fillhosts.js";
@@ -71,6 +72,12 @@ async function scheduleAlarms() {
   if (missedRun(last, s.schedule.times, s.schedule.tz, Date.now())) await begin("catch-up");
 }
 
+async function rearm(name) {
+  const s = await getSettings(await db()), time = name === "digest" ? s.digestTime || s.telegram?.time || "09:00" : name.slice(4);
+  const [when] = nextRunTimes([time], s.schedule.tz, Date.now() + 60000);
+  chrome.alarms.create(name, { when, periodInMinutes: 1440 });
+}
+
 // one start at a time: a scheduled run and a click landing together must not make two runs
 let starting = Promise.resolve();
 function begin(trigger, opts = {}) {
@@ -120,7 +127,7 @@ async function step() {
 
 async function afterRun(d, run) {
   const s = await getSettings(d);
-  const fresh = (await Promise.all(run.newJobKeys.map((k) => d.getJob(k)))).filter(Boolean);
+  const fresh = (await Promise.all(run.newJobKeys.map((k) => d.getJob(k)))).filter((j) => j && !hideOff(j));
   const watched = fresh.filter((j) => isWatched(j, s.watchlist));
   const jobs = fresh.filter((j) => j.score >= s.notifyMinScore && !j.hardFail?.length && !watched.includes(j));
   const failures = run.summary.failures.length;
@@ -184,11 +191,13 @@ async function refreshOpenPages() {
 
 chrome.runtime.onInstalled.addListener(async ({ reason } = {}) => { await firstRunSetup(); await setupGmail().catch(() => {}); if (reason === "install" && await isNew()) chrome.tabs.create({ url: chrome.runtime.getURL("ui/welcome.html") });
   if (reason === "update") await refreshOpenPages().catch((e) => console.warn("open pages", e));
-  if (reason === "update") await archiveOldMismatches(await db()).catch((e) => console.warn("mismatches", e));
-  if (reason === "update") await rescorePersonal(await db()).catch((e) => console.warn("rescore", e));  // new scoring rules reach roles already saved
+  if (reason === "update") await repairSaved(await db()).catch((e) => console.warn("repair", e));
+  if (reason === "update") await rescoreAll(await db()).catch((e) => console.warn("rescore", e));  // new scoring rules reach roles already saved
   await resume(); await scheduleAlarms(); chrome.alarms.create("registers", { delayInMinutes: 1, periodInMinutes: 720 }); });
 chrome.runtime.onStartup.addListener(async () => { setupGmail().catch(() => {}); await scheduleAlarms(); if (!(await chrome.alarms.get("registers"))) chrome.alarms.create("registers", { delayInMinutes: 2, periodInMinutes: 720 }); followUpNotice(await db(), await getSettings(await db())).catch(() => {}); await resume(); });
 chrome.alarms.onAlarm.addListener(async (a) => {
+  // the next one is worked out from the clock on the wall, so runs keep their time when daylight saving starts or ends
+  if (a.name.startsWith("run@") || a.name === "digest") await rearm(a.name);
   if (a.name.startsWith("run@")) { if (!(await isNew())) await begin("schedule"); }
   else if (a.name === "tick") await step();
   else if (a.name === "gmail") await checkFeed();
@@ -239,8 +248,7 @@ async function markOpened(key, tabId, skip = true) {
   await rememberTab(tabId, key);
   if (skip) { const s = (await chrome.storage.session.get("skipTabs")).skipTabs || []; await chrome.storage.session.set({ skipTabs: [...s, tabId].slice(-50) }); }
   if (job) {
-    const clicked = markClicked(job, new Date().toISOString());
-    if (clicked) await d.putJob(clicked);
+    await d.updateJob(key, (j) => j && markClicked(j, new Date().toISOString()));
     const recent = ((await d.getMeta("recentClicks")) || []).filter((c) => c.key !== key && Date.now() - Date.parse(c.at) < 3 * 86400000);
     await d.setMeta("recentClicks", [{ key, at: new Date().toISOString() }, ...recent].slice(0, 100));
   }
@@ -252,8 +260,8 @@ async function onApplyLink({ id, url }, sender) {
   if (!/^https:\/\/www\.linkedin\.com\/jobs\/view\//.test(sender.url || "") || !/^\d+$/.test(id || "")) return { ok: false };
   const d = await db(), job = (await d.allJobs()).find((j) => j.listingIds?.includes(`linkedin:${id}`));
   if (!job) return { ok: false };
-  const next = withApplyLink(job, url, new Map((await d.listingsFor(job.key)).map((x) => [x.id, x.url])));
-  if (next) await d.putJob(next);
+  const urls = new Map((await d.listingsFor(job.key)).map((x) => [x.id, x.url]));
+  await d.updateJob(job.key, (j) => j && withApplyLink(j, url, urls));
   const tab = sender.tab?.id, skip = (await chrome.storage.session.get("skipTabs")).skipTabs || [];
   if (!skip.includes(tab)) return { ok: true };
   await chrome.storage.session.set({ skipTabs: skip.filter((t) => t !== tab) });
@@ -268,9 +276,9 @@ async function onApplied(msg, tabId) {
   const key = matchApplied({ href: msg.href, title: msg.title, tabJobKey: (await tabRoles())[tabId] }, jobs, (await d.getMeta("recentClicks")) || []);
   if (!key) return;
   const job = jobs.find((j) => j.key === key);
-  const next = markApplied(job, new Date().toISOString());
+  let next = null;
+  await d.updateJob(key, (j) => (next = j && markApplied(j, new Date().toISOString())));
   if (!next) return;
-  await d.putJob(next);
   chrome.notifications.create(`applied|${key}`, { type: "basic", iconUrl: "icons/128.png", title: "Marked as applied",
     message: `${job.title} at ${job.company}`, buttons: [{ title: "Undo" }] });
   if (await sheets.isConnected()) sheets.sync(d).catch(() => {});
@@ -282,7 +290,7 @@ async function onLanded(href, sender) {
   if (!key || !ATS_HOST.test(new URL(sender.url).hostname) && !/myworkdayjobs\.com$|icims\.com$/.test(new URL(sender.url).hostname)) return;
   const d = await db(), job = await d.getJob(key);
   if (!job || job.apply === "easy" || job.applyUrl || !/^https:\/\/(www\.)?linkedin\.com\//.test(job.url || "")) return;
-  await d.putJob({ ...job, applyUrl: href, url: href });
+  await d.updateJob(key, (j) => j && { ...j, applyUrl: href, url: href });
 }
 
 // ---- Gmail replies (opt-in): the unread feed every 15 minutes, plus what's on screen when Gmail is open ----
@@ -325,8 +333,7 @@ chrome.notifications.onButtonClicked.addListener(async (id) => {
   const d = await db();
   if (id.startsWith("mail|")) { await undoMail(d, id.slice(5)); chrome.notifications.clear(id); return; }
   if (!id.startsWith("applied|")) return;
-  const job = await d.getJob(id.slice(8));
-  if (job?.appliedAuto && job.status === "applied") await d.putJob({ ...job, status: job.prevStatus || "clicked", statusAt: new Date().toISOString(), appliedAuto: false });
+  await d.updateJob(id.slice(8), (j) => (j?.appliedAuto && j.status === "applied" ? { ...j, status: j.prevStatus || "clicked", statusAt: new Date().toISOString(), appliedAuto: false } : null));
   chrome.notifications.clear(id);
 });
 

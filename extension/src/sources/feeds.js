@@ -10,6 +10,18 @@ const sinceDay = (ctx) => new Date(ctx.since).toISOString().slice(0, 10);
 const recent = (ctx) => (l) => !l.postedDate || l.postedDate >= sinceDay(ctx);
 const money = (min, max, cur, per) => (min || max ? `${cur || ""} ${[min, max].filter(Boolean).map((n) => Number(n).toLocaleString("en")).join("–")}${per && per !== "yearly" ? ` ${per}` : ""}`.trim() : "");
 const lastWords = (p) => [...new Set(p.keywords.map((k) => k.trim().toLowerCase().split(/\s+/).at(-1)).filter((w) => w && w.length > 2))].slice(0, 4);
+// which of a board's categories hold your kind of job: [your keywords, Remotive, We Work Remotely]
+const REST = ["all-others", "all-other-remote-jobs"];
+const KINDS = [[/data|analy|scien|statist|\bbi\b|insight/, ["data", "product"], ["remote-product-jobs", "remote-management-and-finance-jobs"]], [/back.?end/, ["software-development"], ["remote-back-end-programming-jobs", "remote-programming-jobs"]], [/front.?end/, ["software-development"], ["remote-front-end-programming-jobs", "remote-programming-jobs"]],
+  [/software|engineer|developer|programm|full.?stack|mobile|ios|android/, ["software-development"], ["remote-programming-jobs", "remote-full-stack-programming-jobs"]], [/devops|sre|reliability|cloud|infrastructure|sysadmin/, ["devops"], ["remote-devops-sysadmin-jobs"]], [/machine learning|\bml\b|\bai\b/, ["artificial-intelligence"], ["remote-programming-jobs"]],
+  [/design|\bux\b|\bui\b/, ["design"], ["remote-design-jobs"]], [/product (manag|own|lead)/, ["product"], ["remote-product-jobs"]], [/market|seo|content|brand|growth/, ["marketing"], ["remote-sales-and-marketing-jobs"]], [/sales|account (exec|manag)|business develop/, ["sales"], ["remote-sales-and-marketing-jobs"]],
+  [/support|customer/, ["customer-service"], ["remote-customer-support-jobs"]], [/financ|account(ant|ing)|treasury|payroll|tax/, ["finance"], ["remote-management-and-finance-jobs"]], [/recruit|talent|people|\bhr\b|human resources/, ["human-resources"], []], [/project|program/, ["project-management"], ["remote-management-and-finance-jobs"]],
+  [/operations/, ["operations"], ["remote-management-and-finance-jobs"]], [/writ|editor|copy/, ["writing"], []], [/legal|counsel|lawyer|compliance/, ["legal", "compliance"], []], [/\bqa\b|test|quality/, ["qa"], ["remote-programming-jobs"]], [/teach|tutor|education/, ["education"], []], [/nurse|medical|clinic|health/, ["medical"], []]];
+function categories(p, i) {
+  const hits = p.keywords.flatMap((k) => KINDS.filter(([re]) => re.test(k.toLowerCase())).map((x) => x[i + 1])), out = [];
+  for (let n = 0; n < 2; n++) for (const h of hits) if (h[n]) out.push(h[n]);     // each keyword's main category first
+  return [...new Set(i ? [REST[1], ...out] : out.length ? out : [REST[0]])];
+}
 const item = (id, profile, params) => ({ id: `${id}|${profile.id}|${JSON.stringify(params)}`, profileId: profile.id, source: id, kind: "search", params });
 
 async function getJson(http, url, name) {
@@ -27,8 +39,8 @@ function feed(id, label, { remoteOnly = true, plan, run }) {
 }
 
 export const remotive = feed("remotive", "Remotive", {
-  // Remotive asks API users to keep requests low: two category requests per run
-  plan: () => [{ category: "data" }, { category: "product" }],
+  // Remotive asks API users to keep requests low: three category requests per run at most
+  plan: (p) => categories(p, 0).slice(0, 3).map((category) => ({ category })),
   async run({ category }, http, ctx) {
     const j = await getJson(http, `https://remotive.com/api/remote-jobs?category=${category}`, "remotive");
     if (!Array.isArray(j.jobs)) throw new Error("remotive page format changed");
@@ -92,7 +104,7 @@ export const arbeitnow = feed("arbeitnow", "Arbeitnow (Europe)", {
 const ent = (s) => String(s || "").replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, "&");
 const tag = (xml, t) => { const m = xml.match(new RegExp(`<${t}(?:\\s[^>]*)?>([\\s\\S]*?)</${t}>`)); return m ? m[1].trim() : ""; };
 export const weworkremotely = feed("weworkremotely", "We Work Remotely", {
-  plan: () => ["remote-product-jobs", "remote-management-and-finance-jobs", "all-other-remote-jobs"].map((cat) => ({ cat })),
+  plan: (p) => categories(p, 1).slice(0, 5).map((cat) => ({ cat })),
   async run({ cat }, http, ctx) {
     const r = await http.get(`https://weworkremotely.com/categories/${cat}.rss`);
     if (r.status !== 200) throw new Error(`HTTP ${r.status}`);
@@ -155,12 +167,12 @@ export const hnhiring = feed("hnhiring", "Hacker News: Who is hiring", {
       }
       if (!roles.length) continue;
       const text = stripHtml(html);
-      const visa = /\bvisa/i.test(text) && !NO_VISA.test(text);
+      const visa = /\bvisa\b/i.test(header) && !NO_VISA.test(text);   // the thread's convention: VISA in the first line
       const where = rest.join(", ");
       for (const title of [...new Set(roles)]) {
         listings.push({ source: "hnhiring", sourceId: `${c.objectID}-${slug(title)}`, title, company, location: /remote/i.test(where) ? remoteLoc(where.replace(/\bremote\b[,:]?/i, "").trim()) : where,
           url: `https://news.ycombinator.com/item?id=${c.objectID}`, postedDate: isoDate(c.created_at_i * 1000),
-          description: `${text}${visa ? "\n\nVisa sponsorship is available (the post mentions visas)." : ""}` });
+          description: `${text}${visa ? "\n\nVisa sponsorship is available (the post is marked VISA)." : ""}` });
       }
     }
     return { listings, next: j.nbPages > p.page + 1 && p.page < 2 ? [mk({ ...p, page: p.page + 1 })] : [] };

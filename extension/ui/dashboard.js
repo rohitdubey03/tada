@@ -1,3 +1,4 @@
+import { DEFAULT_SETTINGS } from "../src/core/defaults.js";
 import { db, h, icon, send, ago, toast, seg, hscroll, toggle, themeButton, link, STATUS_TONE, scoreTone, MODE_LABEL, SPONS_LABEL, SOURCE_LABEL } from "./common.js";
 import { countriesOf, filterJobs, savedView, SAVED_VIEWS, toCsv, exportRows, fitFor, sortJobs, SORTS, explainRun, runProblems } from "../src/ui/viewmodel.js";
 import { extractSkills } from "../src/core/skills.js";
@@ -8,14 +9,14 @@ import { monogram } from "../src/core/logos.js";
 import { normCompany } from "../src/core/filters.js";
 import { payCheck, needsVisa, CHECKED } from "../src/core/visa.js";
 import { REGISTERS } from "../src/core/sponsors.js";
-import { countryIn } from "../src/core/places.js";
+import { mainCountry } from "../src/core/places.js";
 import { answerMail, undoMail } from "../src/sync/gmail.js";
 import { withHistory, autopsy, companyReplyTimes, skillGaps, bestRoute } from "../src/core/insights.js";
 import { STATUSES } from "../src/core/defaults.js";
 import * as XLSX from "../vendor/xlsx.mjs";
 import { startTour } from "./tour.js";
 import { needsWelcome } from "../src/core/welcome.js";
-import { hideClosed } from "../src/core/closed.js";
+import { hideClosed, hideOff } from "../src/core/closed.js";
 import { loadVisaList, visaRolesFor, filterVisa, visaScope, saveVisaRole, sponsorOf, COUNTRIES, FAMILIES } from "../src/core/visalist.js";
 import { getSettings } from "../src/run/orchestrator.js";
 import { watchOpens } from "./opens.js";
@@ -33,7 +34,8 @@ let demo = null;
 const DEMO = () => ({ demo: true, key: "__demo", profileIds: [], title: "Example role", company: "Example company", location: "Practice only, not a real job", url: "", postedDate: new Date().toISOString().slice(0, 10), score: 9,
   breakdown: [{ signal: "title matches a keyword", points: 3, evidence: "Example role" }, { signal: "visa/relocation support stated", points: 3, evidence: "We sponsor visas and help you move." }, { signal: "remote", points: 3, evidence: "Work from anywhere" }],
   hardFail: [], analysis: { workMode: "remote_eligible", sponsorship: "confirmed" }, firstSeen: new Date().toISOString(), lastSeen: new Date().toISOString(), status: "new", notes: "", listingIds: [] });
-const saveJob = async (j) => { if (!j.demo) await d.putJob(j); };
+// save only what you changed: the rest may have been updated by a run since this page loaded
+const saveJob = async (j, ...fields) => { if (!j.demo) await d.updateJob(j.key, (cur) => cur && { ...cur, ...Object.fromEntries(fields.map((f) => [f, j[f]])) }); };
 
 async function load() {
   d = await db;
@@ -77,12 +79,12 @@ const LIKED = new Set(["shortlisted", "applied", "assessment", "interview", "off
 async function setStatus(j, status) {
   const was = j.status;
   Object.assign(j, withHistory(j, status), { appliedAuto: false });
-  await saveJob(j); renderList();
+  await saveJob(j, "status", "statusAt", "history", "appliedAuto"); renderList();
   // roles you shortlist or apply to teach tada what you like
   if (!j.demo && settings.learnLikes !== false && LIKED.has(was) !== LIKED.has(status)) { await rescorePersonal(d); await load(); renderList(); }
 }
 async function followedUp(j) {
-  j.followedUpAt = new Date().toISOString(); await saveJob(j);
+  j.followedUpAt = new Date().toISOString(); await saveJob(j, "followedUpAt");
   toast(`Next reminder in ${fuDays()} days`); renderList();
 }
 async function moreLikeThis(j) {
@@ -124,8 +126,9 @@ function visaChip(j) {
   const b = visaLine(j), c = b && (b.visa ? VISA_CHIP[b.visa] : VISA_CHIP.sponsor);
   return c ? h("span.chip" + c[0], { title: b.evidence }, c[1]) : "";
 }
+const visaHelp = (j) => (j.analysis.help === "relocation" ? "Offers relocation help. It doesn't mention a visa, so ask." : "Mentions visa or relocation help.");
 function visaBlock(j) {
-  const country = countryIn(j.location || ""), mode = j.analysis?.workMode;
+  const country = j.visaCountry || mainCountry(j.location), mode = j.analysis?.workMode;
   if (!needsVisa(settings.home?.country, country) || mode === "remote_eligible" || mode === "remote_region") return "";
   const id = Object.keys(REGISTERS).find((k) => REGISTERS[k].country === country), pay = payCheck(j, { home: settings.home, age: settings.visaAge });
   if (!id && !pay) return "";
@@ -134,7 +137,7 @@ function visaBlock(j) {
   return h("div.visa", h("div.lbl", `Can you get a visa for this? · ${country}`),
     country === "Germany" ? row("", "Employer", "Germany has no sponsor list. Any employer there can hire from abroad.")
       : listed ? row(".ok", "Employer", listed) : row("", "Employer", registers[id] ? "Not matched on the official sponsor list. It may be listed under another name." : "Sponsor list not downloaded yet."),
-    said === "refused" ? row(".bad", "This ad", "Says it won't sponsor.") : said === "confirmed" ? row(".ok", "This ad", "Mentions visa or relocation help.") : row("", "This ad", "Doesn't mention sponsorship."),
+    said === "refused" ? row(".bad", "This ad", "Won't sponsor, or says you must already have the right to work there.") : said === "confirmed" ? row(".ok", "This ad", visaHelp(j)) : row("", "This ad", "Doesn't mention sponsorship."),
     pay ? row({ clears: ".ok", below: country === "Germany" ? ".warn" : ".bad", partly: ".warn", reduced: ".warn" }[pay.verdict] || "", "Pay", pay.text) : "",
     ...(pay?.notes || []).map((t) => row(".warn", "Know this", t)),
     pay ? h("div.sub.faint", `${pay.year} limits, checked ${CHECKED}${pay.stale ? "; newer ones may apply" : ""}. Guidance, not legal advice. `, link(pay.source, "Official page")) : "");
@@ -171,7 +174,7 @@ function detail(j) {
       notes,
       h("div.row", h("span.sub.grow", `First seen ${ago(j.firstSeen)} · last seen ${ago(j.lastSeen)}${j.appliedAuto ? " · marked applied automatically" : ""}`),
         h("button.ghost", { title: "Find roles like this one: tada compares skills and key phrases", onclick: () => moreLikeThis(j) }, icon("plus"), "More like this"),
-        h("button.ghost", { onclick: async () => { j.notes = notes.value; j.notesAt = new Date().toISOString(); await saveJob(j); toast("Notes saved"); } }, "Save notes"))));
+        h("button.ghost", { onclick: async () => { j.notes = notes.value; j.notesAt = new Date().toISOString(); await saveJob(j, "notes", "notesAt"); toast("Notes saved"); } }, "Save notes"))));
 }
 
 // the company's logo when a job source gave one, a coloured monogram otherwise (and if the image fails)
@@ -233,10 +236,11 @@ let listEl, countEl;
 function renderList() {
   const list = sortJobs(filterJobs(jobs, { ...state.filters, lastVisit, resumeSkills, followUpDays: fuDays(), now: Date.now(), watchlist: settings.watchlist || [] }), state.sort, resumeSkills);
   const shut = state.filters.closed || state.filters.showHidden ? 0 : jobs.filter(hideClosed).length;
-  countEl.replaceChildren(`${list.length} of ${jobs.length} roles`, ...(shut ? [" · ", h("button.link", { onclick: () => { state.view = null; state.filters = { closed: true, showFlagged: true, showHidden: true }; render(); } }, `${shut} closed, hidden`)] : []));
+  const off = state.filters.offTarget || state.filters.showHidden ? 0 : jobs.filter((j) => hideOff(j) && !hideClosed(j)).length;
+  countEl.replaceChildren(`${list.length} of ${jobs.length} roles`, ...(off ? [" · ", h("button.link", { title: "Saved earlier, but they don't fit your keywords or locations any more", onclick: () => { state.view = null; state.filters = { offTarget: true, showFlagged: true }; render(); } }, `${off} outside your search, hidden`)] : []), ...(shut ? [" · ", h("button.link", { onclick: () => { state.view = null; state.filters = { closed: true, showFlagged: true, showHidden: true }; render(); } }, `${shut} closed, hidden`)] : []));
   listEl.replaceChildren(...(list.length ? list.flatMap(roleRow)
     : [h("div.empty", mascot(jobs.length ? "idle" : wasRunning ? "searching" : "sleepy", 84), h("div.lbl", jobs.length ? "Nothing matches these filters" : "No roles yet"),
-        h("div.sub", jobs.length ? "Try Everything, or lower the minimum score." : wasRunning ? "Searching. Roles appear here as they’re found." : "Click Run, or wait for the 12:00 and 20:00 runs."))]));
+        h("div.sub", jobs.length ? "Try Everything, or lower the minimum score." : wasRunning ? "Searching. Roles appear here as they’re found." : settings.schedule?.paused ? "Click Run to search." : `Click Run, or wait for the next run (${(settings.schedule?.times || DEFAULT_SETTINGS.schedule.times).join(", ")}).`))]));
   listEl.list = list;
 }
 
@@ -417,7 +421,7 @@ async function insightsView() {
   const profile = profiles.find((p) => p.active) || profiles[0];
   const a = autopsy(applied, jobs, profile);
   const rt = companyReplyTimes(jobs);
-  const gaps = skillGaps(jobs, resumeSkills);
+  const gaps = skillGaps(jobs.filter((j) => !hideOff(j)), resumeSkills);
   const tiles = [["Applications", a.total, ""], ["Replies or interviews", a.positives, "ok"], ["Reply rate", a.total ? pctTxt(a.rate) : "–", ""]];
   return h("div.col", { style: "gap:.75rem" },
     h("div.row", { style: "gap:.5rem" }, ...tiles.map(([l, v, tone]) => h("div.tile.grow", h("div.mono" + (tone ? "." + tone : ""), { style: "font-size:22px;font-weight:600" }, String(v)), h("div.sub", l)))),

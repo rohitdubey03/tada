@@ -1,28 +1,24 @@
 // Signals that come from the user rather than the listing: past applications (which companies and
 // kinds of titles got replies), the company watchlist, and follow-up reminders.
-import { normCompany, normTitle } from "./filters.js";
+import { normCompany, normTitle, keywordHit } from "./filters.js";
 import { visaSignal } from "./visa.js";
+import { mainCountry } from "./places.js";
 import { likeSignal } from "./likeness.js";
 
-const POS = /interview|assessment|assignment|case study|take[- ]?home|test|offer|hired|recruiter|repl(y|ied)|call|screen|shortlist|next round|hr round|onsite|final|progress/i;
+const NONE = /\b(no|not|never|without|awaiting|waiting|pending)\b.{0,20}\b(repl(y|ied)|response|responded|answer|update|news|call|heard|feedback)\b|\bnever heard\b|\bunanswered\b/i;
+const POS = /interview|assessment|assignment|case study|take[- ]?home|\btests?\b|offer|hired|recruiter|repl(y|ied)|\bcall\b|screen|shortlist|next round|hr round|onsite|final|progress/i;
 const NEG = /reject|declin|not selected|unsuccessful|not moving|no longer|closed|ghost/i;
 export function outcomeOf(s) {
   const t = String(s ?? "");
   if (NEG.test(t)) return "negative";
-  if (POS.test(t)) return "positive";
+  if (POS.test(t.replace(new RegExp(NONE, "gi"), " "))) return "positive";
   return "pending";
 }
 
 // the most specific profile keyword a title belongs to
 function keywordOf(title, keywords) {
-  const t = normTitle(title);
   let best = null;
-  for (const k of keywords || []) {
-    const n = normTitle(k);
-    if (!n) continue;
-    const hit = t.includes(n) || n.split(" ").filter((w) => w.length > 2).every((w) => new RegExp(`\\b${w}`).test(t));
-    if (hit && (!best || n.length > normTitle(best).length)) best = k;
-  }
+  for (const k of keywords || []) if (keywordHit(title, k) && (!best || normTitle(k).length > normTitle(best).length)) best = k;
   return best;
 }
 
@@ -71,8 +67,8 @@ export function personalSignals(job, { stats, watchlist, profile, sponsors, home
 export function applyPersonal(job, ctx, W) {
   const kept = (job.breakdown || []).filter((b) => !b.personal);
   const removed = (job.breakdown || []).filter((b) => b.personal).reduce((s, b) => s + b.points, 0);
-  const added = personalSignals(job, ctx, W);
-  return { ...job, breakdown: [...kept, ...added], score: (job.score || 0) - removed + added.reduce((s, b) => s + b.points, 0) };
+  const added = personalSignals({ ...job, visaCountry: mainCountry(job.location, ctx.profile?.locations) }, ctx, W);
+  return { ...job, visaCountry: mainCountry(job.location, ctx.profile?.locations), breakdown: [...kept, ...added], score: (job.score || 0) - removed + added.reduce((s, b) => s + b.points, 0) };
 }
 
 // days since the role was marked applied (or last followed up), once that passes `days`

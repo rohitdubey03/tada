@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { openDb } from "../extension/src/store/db.js";
 import { placeOk, countriesIn, elsewhere } from "../extension/src/core/places.js";
 import { titleMatch } from "../extension/src/core/filters.js";
-import { archiveOldMismatches } from "../extension/src/run/rescore.js";
+import { repairSaved } from "../extension/src/run/rescore.js";
 import { P } from "./helpers.js";
 const W = ["United Kingdom", "Germany", "Netherlands", "Ireland", "Spain", "Portugal", "Poland", "Estonia", "Cyprus", "United Arab Emirates", "Singapore", "Thailand", "Australia", "Remote worldwide", "Remote India", "Remote Europe"];
 
@@ -24,10 +24,10 @@ test("data isn't database", () => {
   const p = P({ keywords: ["data engineer"] });
   assert.equal(titleMatch("Director of Engineering, Database Excellence", p), null); assert.equal(titleMatch("Data Engineering Lead", p), "exact"); assert.equal(titleMatch("Data Engineers", p), "exact");
 });
-test("wrong-country roles already saved are archived if untouched", async () => {
+test("wrong-country roles already saved are set aside if untouched", async () => {
   const db = await openDb("pf1"); await db.putProfile({ ...P({ keywords: ["data engineer"], locations: W, active: true }), id: "p1" });
-  const J = (key, location, status) => ({ key, title: "Data Engineer", company: "C", location, status, listingIds: [], profileIds: ["p1"] });
+  const J = (key, location, status) => ({ key, title: "Data Engineer", company: `C${key}`, location, status, listingIds: [], profileIds: ["p1"] });
   await db.putJobs([J("a", "Remote, US", "new"), J("b", "Remote, US", "applied"), J("c", "Berlin", "new"), J("d", "Remote", "new")]);
   await db.setCheckpoint("p1", "boards", "2026-12-24T06:00:00.000Z", "h"); await db.setCheckpoint("p1", "linkedin", "2026-12-24T06:00:00.000Z", "h");
-  assert.equal(await archiveOldMismatches(db, "2026-12-24T09:00:00.000Z"), 1); assert.equal((await db.getCheckpoint("p1", "boards")).at.slice(0, 10), "2026-12-17"); assert.equal((await db.getCheckpoint("p1", "linkedin")).at.slice(0, 10), "2026-12-24"); assert.equal((await db.getJob("a")).status, "archived");
+  await repairSaved(db, "2026-12-24T09:00:00.000Z"); assert.equal((await db.getCheckpoint("p1", "boards")).at.slice(0, 10), "2026-12-10"); assert.equal((await db.getCheckpoint("p1", "linkedin")).at.slice(0, 10), "2026-12-24"); assert.deepEqual((await db.allJobs()).map((j) => !!j.offTarget), [true, false, false, false]);
 });

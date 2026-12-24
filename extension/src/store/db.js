@@ -40,6 +40,19 @@ export async function openDb(name = "jobfinder") {
     getJob: (k) => get("jobs", k),
     putJob: (j) => put("jobs", j),
     putJobs: (js) => putMany("jobs", js),
+    // change a role as it is now, in one step, so two parts of tada can't undo each other's changes. fn returns the new role, or nothing to leave it.
+    async updateJob(key, fn) {
+      const tx = d.transaction("jobs", "readwrite"), o = tx.objectStore("jobs"), cur = (await req(o.get(key))) ?? null, next = fn(cur);
+      if (next) o.put(next);
+      await done(tx);
+      return next || cur;
+    },
+    async patchJobs(patches) {
+      const tx = d.transaction("jobs", "readwrite"), o = tx.objectStore("jobs");
+      for (const [key, p] of patches) { const cur = await req(o.get(key)); if (cur) o.put({ ...cur, ...p }); }
+      await done(tx);
+    },
+    async deleteJobs(keys) { const tx = d.transaction("jobs", "readwrite"); keys.forEach((k) => tx.objectStore("jobs").delete(k)); await done(tx); },
     allJobs: () => all("jobs"),
     putListing: (l) => put("listings", l),
     getListing: (id) => get("listings", id),

@@ -1,6 +1,6 @@
 import { HEADERS, toRow } from "../sync/sheets.js";
-import { countryIn } from "../core/places.js";
-import { hideClosed } from "../core/closed.js";
+import { countriesIn } from "../core/places.js";
+import { hideClosed, hideOff } from "../core/closed.js";
 import { followUpDue, isWatched } from "../core/personal.js";
 
 const HIDDEN = new Set(["archived", "skip"]);
@@ -19,10 +19,11 @@ export const SAVED_VIEWS = [
   { name: "Like your picks", filters: { liked: true } },
   { name: "Everything", filters: { showFlagged: true, showHidden: true } },
 ];
+const placesOf = (j) => { const c = countriesIn(j.location); return c.length ? c : ["none"]; };
 // countries among the saved roles, most roles first
 export function countriesOf(jobs) {
   const n = {};
-  for (const j of jobs) { const c = countryIn(j.location || "") || "none"; n[c] = (n[c] || 0) + 1; }
+  for (const j of jobs) for (const c of placesOf(j)) n[c] = (n[c] || 0) + 1;
   return Object.entries(n).sort((a, b) => (a[0] === "none") - (b[0] === "none") || b[1] - a[1] || a[0].localeCompare(b[0]));
 }
 export const savedView = (name) => ({ ...(SAVED_VIEWS.find((v) => v.name === name)?.filters || {}) });
@@ -33,6 +34,7 @@ export function filterJobs(jobs, f = {}) {
     if (f.status) { if (j.status !== f.status) return false; }
     else if (!f.showHidden && HIDDEN.has(j.status)) return false;
     if (f.closed ? !j.closedAt : !f.showHidden && hideClosed(j)) return false;
+    if (f.offTarget ? !hideOff(j) : !f.showHidden && hideOff(j)) return false;
     if (f.inProgress && !IN_PROGRESS.has(j.status)) return false;
     if (f.fresh) {
       const t = f.now ?? Date.now();
@@ -43,7 +45,7 @@ export function filterJobs(jobs, f = {}) {
     if (f.watched && !isWatched(j, f.watchlist)) return false;
     if (f.open && !["new", "clicked", "shortlisted"].includes(j.status)) return false;
     if (f.remote && !/^remote/.test(j.analysis?.workMode || "") && !/\bremote\b/i.test(j.location || "")) return false;
-    if (f.country && (countryIn(j.location || "") || "none") !== f.country) return false;
+    if (f.country && !placesOf(j).includes(f.country)) return false;
     if (f.liked && !j.breakdown?.some((b) => b.like)) return false;
     if (!f.showFlagged && j.hardFail?.length) return false;
     if (f.profile && !j.profileIds?.includes(f.profile)) return false;
