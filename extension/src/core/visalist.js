@@ -45,18 +45,29 @@ export async function loadVisaList(db, fetchImpl, now = Date.now()) {
   } catch (e) { return saved ? { ...saved, failed: true } : { roles: [], failed: true }; }
 }
 
+// The kind of job in your keywords, from the word that names it: "risk analytics" and "BI analyst" are both analyst work.
+// Words like engineer or manager say too little on their own, so they don't count.
+const KIND = [[/^analy/, /\banaly(st|sts|tics|sis)\b/i], [/^scientist/, /\bscientist\b|\bdata science\b/i], [/^design/, /\bdesigner\b/i], [/^accountant/, /\baccount(ant|ing)\b/i]];
+export function closeTo(title, profile) {
+  if ((profile.excludeTitle || []).some((w) => w && new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(title))) return false;
+  const words = profile.keywords.flatMap((k) => k.toLowerCase().split(/[^a-z]+/));
+  return KIND.some(([mine, theirs]) => words.some((w) => mine.test(w)) && theirs.test(title));
+}
+// which view to open on: your matches, else close ones; never the whole list unasked
+export const visaScope = (roles) => (roles.some((r) => r.match) || !roles.some((r) => r.close) ? "mine" : "close");
+
 // roles in countries where you'd need a visa, the ones matching your search first
 export function visaRolesFor(list, { home, profiles = [], jobs = [] }) {
   const mine = new Map(jobs.map((j) => [j.key, j])), active = profiles.filter((p) => p.active);
   return list.roles.filter((r) => !home?.country || needsVisa(home.country, COUNTRIES[r.country].name))
-    .map((r) => ({ ...r, key: jobKey(r.company, r.title, r.location), match: active.some((p) => titleMatch(r.title, p)) }))
+    .map((r) => ({ ...r, key: jobKey(r.company, r.title, r.location), match: active.some((p) => titleMatch(r.title, p)), close: active.some((p) => closeTo(r.title, p)) }))
     .map((r) => ({ ...r, job: mine.get(r.key) || null }))
-    .sort((a, b) => b.match - a.match || b.posted.localeCompare(a.posted));
+    .sort((a, b) => b.match - a.match || b.close - a.close || b.posted.localeCompare(a.posted));
 }
 
 export function filterVisa(roles, f = {}, now = Date.now(), skip) {
   const on = (k) => k !== skip && f[k], words = String(f.q || "").toLowerCase().split(/\s+/).filter(Boolean);
-  return roles.filter((r) => (!on("country") || r.country === f.country) && (!on("family") || r.family === f.family) && (!on("sponsor") || sponsorOf(r) === f.sponsor) && (!on("pay") || r.pay)
+  return roles.filter((r) => (f.scope === "mine" ? r.match : f.scope === "close" ? r.match || r.close : true) && (!on("country") || r.country === f.country) && (!on("family") || r.family === f.family) && (!on("sponsor") || sponsorOf(r) === f.sponsor) && (!on("pay") || r.pay)
     && (!on("days") || (r.posted && now - Date.parse(r.posted) <= (Number(f.days) + 1) * 864e5)) && words.every((w) => `${r.title} ${r.company} ${r.location}`.toLowerCase().includes(w)));
 }
 

@@ -4,7 +4,18 @@ import { getSettings } from "./orchestrator.js";
 import { historyStats, applyPersonal } from "../core/personal.js";
 import { loadIndexes } from "../sync/registers.js";
 import { bestUrl } from "../core/direct.js";
+import { titleMatch, letInByOldRule } from "../core/filters.js";
 import { seedsFrom } from "../core/likeness.js";
+
+// Once: archive untouched roles that only got in through the old keyword bug. Anything you opened, saved or wrote on stays.
+export async function archiveOldMismatches(db, now = new Date().toISOString()) {
+  if (await db.getMeta("mismatchFixed")) return 0;
+  const profiles = await db.getProfiles();
+  const bad = (await db.allJobs()).filter((j) => j.status === "new" && !j.notes && profiles.some((p) => letInByOldRule(j.title, p)) && !profiles.some((p) => titleMatch(j.title, p)));
+  if (bad.length) await db.putJobs(bad.map((j) => ({ ...j, status: "archived", statusAt: now, history: [...(j.history || []), { status: "archived", at: now }] })));
+  await db.setMeta("mismatchFixed", now);
+  return bad.length;
+}
 
 export async function rescorePersonal(db) {
   const settings = await getSettings(db);

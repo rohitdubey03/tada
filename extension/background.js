@@ -14,7 +14,7 @@ import { isWatched, followUpDue } from "./src/core/personal.js";
 import { refreshRegisters } from "./src/sync/registers.js";
 import { buildDigest, findChatId, sendTelegram } from "./src/sync/telegram.js";
 import { sendWhatsApp, normPhone } from "./src/sync/whatsapp.js";
-import { rescorePersonal } from "./src/run/rescore.js";
+import { rescorePersonal, archiveOldMismatches } from "./src/run/rescore.js";
 import { applyMails, undoMail, pollFeed } from "./src/sync/gmail.js";
 import { withApplyLink } from "./src/core/direct.js";
 import { needsWelcome } from "./src/core/welcome.js";
@@ -184,6 +184,7 @@ async function refreshOpenPages() {
 
 chrome.runtime.onInstalled.addListener(async ({ reason } = {}) => { await firstRunSetup(); await setupGmail().catch(() => {}); if (reason === "install" && await isNew()) chrome.tabs.create({ url: chrome.runtime.getURL("ui/welcome.html") });
   if (reason === "update") await refreshOpenPages().catch((e) => console.warn("open pages", e));
+  if (reason === "update") await archiveOldMismatches(await db()).catch((e) => console.warn("mismatches", e));
   if (reason === "update") await rescorePersonal(await db()).catch((e) => console.warn("rescore", e));  // new scoring rules reach roles already saved
   await resume(); await scheduleAlarms(); chrome.alarms.create("registers", { delayInMinutes: 1, periodInMinutes: 720 }); });
 chrome.runtime.onStartup.addListener(async () => { setupGmail().catch(() => {}); await scheduleAlarms(); if (!(await chrome.alarms.get("registers"))) chrome.alarms.create("registers", { delayInMinutes: 2, periodInMinutes: 720 }); followUpNotice(await db(), await getSettings(await db())).catch(() => {}); await resume(); });

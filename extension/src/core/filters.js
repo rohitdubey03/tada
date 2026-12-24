@@ -4,6 +4,8 @@ export const normCompany = (s) => String(s || "").toLowerCase().replace(SUFFIX, 
 export const normTitle = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
+// a keyword's word at the start of a title word; one or two letters ("BI", "ML", "AI") must be the whole word
+const wordRe = (w) => new RegExp(`\\b${esc(w)}${w.length < 3 ? "\\b" : ""}`);
 export function titleMatch(title, profile) {
   const t = normTitle(title);
   for (const w of profile.excludeTitle || []) {
@@ -12,13 +14,20 @@ export function titleMatch(title, profile) {
   }
   for (const k of profile.keywords) {
     const n = normTitle(k);
-    if (n && t.includes(n)) return "exact";
+    if (n && wordRe(n).test(t)) return "exact";
   }
   for (const k of profile.keywords) {
-    const words = normTitle(k).split(" ").filter((w) => w.length > 2);
-    if (words.length && words.every((w) => new RegExp(`\\b${esc(w)}`).test(t))) return "partial";
+    const words = normTitle(k).split(" ").filter(Boolean);
+    if (words.length && words.every((w) => wordRe(w).test(t))) return "partial";
   }
   return null;
+}
+
+// Before 0.15.0, words of one or two letters were ignored, so "BI engineer" let in every engineer.
+export function letInByOldRule(title, profile) {
+  if (titleMatch(title, profile)) return false;
+  const t = normTitle(title);
+  return profile.keywords.some((k) => { const all = normTitle(k).split(" ").filter(Boolean), w = all.filter((x) => x.length > 2); return w.length && w.length < all.length && w.every((x) => new RegExp(`\\b${esc(x)}`).test(t)); });
 }
 
 function dice(a, b) {

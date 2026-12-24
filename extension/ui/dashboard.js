@@ -16,7 +16,7 @@ import * as XLSX from "../vendor/xlsx.mjs";
 import { startTour } from "./tour.js";
 import { needsWelcome } from "../src/core/welcome.js";
 import { hideClosed } from "../src/core/closed.js";
-import { loadVisaList, visaRolesFor, filterVisa, saveVisaRole, sponsorOf, COUNTRIES, FAMILIES } from "../src/core/visalist.js";
+import { loadVisaList, visaRolesFor, filterVisa, visaScope, saveVisaRole, sponsorOf, COUNTRIES, FAMILIES } from "../src/core/visalist.js";
 import { getSettings } from "../src/run/orchestrator.js";
 import { watchOpens } from "./opens.js";
 import { mascot } from "./mascot.js";
@@ -444,7 +444,10 @@ const vf = {};
 async function visaView() {
   const list = await loadVisaList(d, (u, o) => fetch(u, o)), all = visaRolesFor(list, { home: settings.home, profiles, jobs });
   if (!list.roles.length) return h("section.console", h("div.empty", mascot("sleepy", 84), h("div.lbl", "Couldn't load the visa list"), h("div.sub", "Check your connection, then try again."), h("button.ghost", { onclick: render }, "Try again")));
-  const box = h("div.roles"), n = h("span.sub"), bar = h("div.toolbar");
+  vf.scope ||= visaScope(all);
+  const count = (scope) => all.filter((r) => (scope === "mine" ? r.match : scope === "close" ? r.match || r.close : true)).length;
+  const goto = (scope) => { vf.scope = scope; draw(); };
+  const box = h("div.roles"), n = h("span.sub"), scopes = h("div"), bar = h("div.toolbar");
   const pick = (k, any, opts) => {
     const c = (v) => filterVisa(all, { ...vf, [k]: v }).length;
     return h("select.input.sm", { "aria-label": any, onchange: (e) => { vf[k] = e.target.value || undefined; draw(); } }, h("option", { value: "" }, any), ...opts.filter(([v]) => all.some((r) => ({ country: r.country, family: r.family, sponsor: sponsorOf(r) })[k] === v)).map(([v, t]) => h("option", { value: v, selected: vf[k] === v }, `${t} (${c(v)})`)));
@@ -453,22 +456,25 @@ async function visaView() {
   const search = h("label.search", icon("search"), h("input.input", { placeholder: "Search title, company, city", value: vf.q || "", oninput: (e) => { vf.q = e.target.value; rows(); } }));
   const rows = () => {
     const show = filterVisa(all, vf);
-    n.textContent = `${show.length} of ${all.length} roles${list.updated ? ` · updated ${ago(list.updated)}` : ""}${list.failed ? " · couldn't refresh, showing the last copy" : ""}`;
-    box.replaceChildren(...(show.length ? show.map(visaRow) : [h("div.empty", h("div.lbl", all.length ? "Nothing matches these filters" : "No roles here for you"), h("div.sub", all.length ? "Try fewer filters." : "You don't need a visa for the countries on this list."))]));
+    n.textContent = `${show.length} of ${count(vf.scope)} roles${list.updated ? ` · updated ${ago(list.updated)}` : ""}${list.failed ? " · couldn't refresh, showing the last copy" : ""}`;
+    box.replaceChildren(...(show.length ? show.map(visaRow) : [!all.length ? h("div.empty", h("div.lbl", "No roles here for you"), h("div.sub", "You don't need a visa for the countries on this list."))
+      : count(vf.scope) ? h("div.empty", h("div.lbl", "Nothing matches these filters"), h("div.sub", "Try fewer filters."))
+      : h("div.empty", h("div.lbl", "Nothing on the list fits your search right now"), h("div.sub", "It uses the role keywords in your search profile, and the list changes every day."), h("button.ghost", { onclick: () => goto("all") }, `See all ${all.length} roles`))]));
   };
   const draw = () => {
+    scopes.replaceChildren(seg([["mine", `Your search ${count("mine")}`], ["close", `Similar too ${count("close")}`], ["all", `All ${count("all")}`]], vf.scope, goto));
     bar.replaceChildren(search, pick("country", "Any country", Object.entries(COUNTRIES).map(([k, c]) => [k, c.name])), pick("family", "Any job type", FAMILIES), pick("sponsor", "Any sponsor", [["yes", "Confirmed sponsor"], ["check", "Name match only"], ["none", "No sponsor list"]]),
       plain("pay", "Any pay", [["yes", "Pay stated"]]), plain("days", "Any date", [["1", "Last 24 hours"], ["7", "Last 7 days"], ["30", "Last 30 days"]]));
     rows();
   };
   draw();
-  return h("div.col", { style: "gap:.75rem" }, h("div.sub", "Open roles checked against official sponsor registers and visa pay limits, beyond your own search. Being on a register means a company can sponsor, so ask about the role before you apply."), bar, n, h("section.console", box));
+  return h("div.col", { style: "gap:.75rem" }, h("div.sub", "Open roles checked against official sponsor registers and visa pay limits, picked by the role keywords in your search profile. Being on a register means a company can sponsor, so ask about the role before you apply."), scopes, bar, n, h("section.console", box));
 }
 function visaRow(r) {
   const [note, tone] = VISA_NOTE[r.group] || ["", ".faint"];
   const save = async (e) => { e.target.disabled = true; await saveVisaRole(d, r, { settings: await getSettings(d), profiles }); await rescorePersonal(d); await load(); toast("Shortlisted. It's in Roles now."); render(); };
   return h("div.role.visa-role", companyLogo(r.company), h("div", { style: "min-width:0" },
-      h("div.row", h("a.t.trunc", { href: r.url, ...(r.job ? { "data-open": r.job.key } : {}), target: "_blank", rel: "noopener noreferrer", title: `Opens ${hostOf(r.url)}`, onclick: (e) => { if (r.job && !byBrowser(e)) { e.preventDefault(); openRole(r.job); } } }, r.title), r.match ? h("span.chip.mint", { title: "Matches your search keywords" }, "your search") : ""),
+      h("div.row", h("a.t.trunc", { href: r.url, ...(r.job ? { "data-open": r.job.key } : {}), target: "_blank", rel: "noopener noreferrer", title: `Opens ${hostOf(r.url)}`, onclick: (e) => { if (r.job && !byBrowser(e)) { e.preventDefault(); openRole(r.job); } } }, r.title), r.match && vf.scope !== "mine" ? h("span.chip.mint", { title: "Matches your search keywords" }, "your search") : ""),
       h("div.sub.trunc", [r.company, r.location, r.posted ? ago(`${r.posted}T12:00:00Z`) : ""].filter(Boolean).join(" · ")),
       r.registered ? h("div.sub.trunc.faint", `${r.group === "check" ? "Name looks like" : "On the register as"} “${r.registered}”`) : ""),
     h("span.mono.muted.hide-sm", r.pay), h("span.chip.hide-sm" + tone, note),

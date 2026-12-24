@@ -2,7 +2,7 @@ import "fake-indexeddb/auto";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { openDb } from "../extension/src/store/db.js";
-import { loadVisaList, visaRolesFor, filterVisa, saveVisaRole } from "../extension/src/core/visalist.js";
+import { loadVisaList, visaRolesFor, filterVisa, visaScope, saveVisaRole } from "../extension/src/core/visalist.js";
 import { getSettings } from "../extension/src/run/orchestrator.js";
 import { P } from "./helpers.js";
 
@@ -39,4 +39,12 @@ test("saving adds it shortlisted once and never resets an existing role", async 
   assert.equal(j.status, "shortlisted"); assert.deepEqual(j.listingIds, ["greenhouse:1"]);
   await db.putJob({ ...j, status: "applied" });
   assert.equal((await saveVisaRole(db, R({}), ctx)).status, "applied"); assert.equal((await db.allJobs()).length, 1);
+});
+
+test("opens on your roles; similar means the same kind of work", () => {
+  const p = P({ keywords: ["product analyst", "bi engineer", "risk analytics"], excludeTitle: ["intern"], active: true });
+  const l = visaRolesFor({ roles: ["Product Analyst", "Treasury Analyst", "Software Engineer", "Analyst Intern", "Data Scientist"].map((title) => R({ title })) }, { home: { country: "India" }, profiles: [p] });
+  const t = (scope) => filterVisa(l, { scope }).map((r) => r.title);
+  assert.deepEqual(t("mine"), ["Product Analyst"]); assert.deepEqual(t("close"), ["Product Analyst", "Treasury Analyst"]); assert.equal(t("all").length, 5);
+  assert.equal(visaScope(l), "mine"); assert.equal(visaScope(l.filter((r) => !r.match)), "close"); assert.equal(visaScope([]), "mine");
 });
