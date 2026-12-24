@@ -4,8 +4,8 @@ export const normCompany = (s) => String(s || "").toLowerCase().replace(SUFFIX, 
 export const normTitle = (s) => String(s || "").toLowerCase().replace(/[^a-z0-9 ]/g, " ").replace(/\s+/g, " ").trim();
 const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-// a keyword's word at the start of a title word; one or two letters ("BI", "ML", "AI") must be the whole word
-const wordRe = (w) => new RegExp(`\\b${esc(w)}${w.length < 3 ? "\\b" : ""}`);
+// a keyword's word in a title: the word itself or a common ending (engineers, engineering), so "data" isn't "database" and "BI" isn't "mobile"
+const wordRe = (w) => new RegExp(`\\b${esc(w)}${w.length < 3 ? "" : "(?:s|es|ing|er|ers|in|innen)?"}\\b`);
 export function titleMatch(title, profile) {
   const t = normTitle(title);
   for (const w of profile.excludeTitle || []) {
@@ -23,11 +23,11 @@ export function titleMatch(title, profile) {
   return null;
 }
 
-// Before 0.15.0, words of one or two letters were ignored, so "BI engineer" let in every engineer.
+// The looser rule used before: words of one or two letters were ignored and "data" matched "database".
 export function letInByOldRule(title, profile) {
   if (titleMatch(title, profile)) return false;
   const t = normTitle(title);
-  return profile.keywords.some((k) => { const all = normTitle(k).split(" ").filter(Boolean), w = all.filter((x) => x.length > 2); return w.length && w.length < all.length && w.every((x) => new RegExp(`\\b${esc(x)}`).test(t)); });
+  return profile.keywords.some((k) => { const n = normTitle(k), w = n.split(" ").filter((x) => x.length > 2); return (n && t.includes(n)) || (w.length && w.every((x) => new RegExp(`\\b${esc(x)}`).test(t))); });
 }
 
 function dice(a, b) {

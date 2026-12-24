@@ -71,7 +71,7 @@ test("boards greenhouse ashby lever workable", async () => {
     ["lever.co", [[200, "lever.json"]]], ["workable.com/api/v3", [[200, "workable_account.json"]]]]);
   const bl = [{ name: "Prospa", kind: "greenhouse", slug: "prospa" }, { name: "X", kind: "ashby", slug: "x" },
     { name: "Nord", kind: "lever", slug: "nord" }, { name: "Hyra", kind: "workable", slug: "hyra" }];
-  const p = P({ locations: ["Australia", "Germany", "Remote worldwide"] });
+  const p = P({ locations: ["Australia", "Germany", "Remote worldwide", "Remote Europe"] });
   const c = ctx(p, { boards: bl });
   const items = boards.plan(p, c);
   assert.equal(items.length, 4);

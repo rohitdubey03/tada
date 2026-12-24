@@ -4,16 +4,24 @@ import { getSettings } from "./orchestrator.js";
 import { historyStats, applyPersonal } from "../core/personal.js";
 import { loadIndexes } from "../sync/registers.js";
 import { bestUrl } from "../core/direct.js";
+import { elsewhere } from "../core/places.js";
 import { titleMatch, letInByOldRule } from "../core/filters.js";
 import { seedsFrom } from "../core/likeness.js";
 
-// Once: archive untouched roles that only got in through the old keyword bug. Anything you opened, saved or wrote on stays.
+// Once per fix: archive untouched roles that only got in through a matching bug (short keywords, "Remote, US").
+// Anything you opened, saved or wrote on stays.
+const FIX = 2;
 export async function archiveOldMismatches(db, now = new Date().toISOString()) {
-  if (await db.getMeta("mismatchFixed")) return 0;
-  const profiles = await db.getProfiles();
-  const bad = (await db.allJobs()).filter((j) => j.status === "new" && !j.notes && profiles.some((p) => letInByOldRule(j.title, p)) && !profiles.some((p) => titleMatch(j.title, p)));
+  if (((await db.getMeta("mismatchFix")) || 0) >= FIX) return 0;
+  const profiles = await db.getProfiles(), by = new Map(profiles.map((p) => [p.id, p]));
+  const fits = (j, p) => titleMatch(j.title, p) && !elsewhere(j.location, p.locations);
+  const bad = (await db.allJobs()).filter((j) => {
+    if (j.status !== "new" || j.notes) return false;
+    const own = (j.profileIds || []).map((id) => by.get(id)).filter(Boolean);
+    return own.length && !profiles.some((p) => fits(j, p)) && own.some((p) => letInByOldRule(j.title, p) || elsewhere(j.location, p.locations));
+  });
   if (bad.length) await db.putJobs(bad.map((j) => ({ ...j, status: "archived", statusAt: now, history: [...(j.history || []), { status: "archived", at: now }] })));
-  await db.setMeta("mismatchFixed", now);
+  await db.setMeta("mismatchFix", FIX);
   return bad.length;
 }
 

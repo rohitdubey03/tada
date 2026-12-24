@@ -1,3 +1,4 @@
+import { placeOk } from "../core/places.js";
 // fetch wrapper: per-host pacing, no cookies, 429 -> wait 5 s and retry, then 15 s and retry.
 // LinkedIn refuses the odd request at random and answers the same one seconds later.
 const WAITS = [5000, 15000];
@@ -40,14 +41,7 @@ export function stripHtml(s) {
   return t.replace(/[ \t]+/g, " ").replace(/\n\s*/g, "\n").trim();
 }
 
-export function locationOk(text, remote, profile) {
-  const t = String(text || "").toLowerCase();
-  return profile.locations.some((loc) => {
-    const l = loc.toLowerCase();
-    if (l.startsWith("remote")) return remote || t.includes("remote") || t.includes("anywhere");
-    return t.includes(l);
-  });
-}
+export const locationOk = (text, remote, profile) => placeOk(text, remote, profile.locations);
 
 export const isoDate = (v) => {
   if (v == null || v === "") return "";

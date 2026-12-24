@@ -135,3 +135,45 @@ export function countryIn(text) {
   return null;
 }
 const EUROPE = new Set(["United Kingdom", "Ireland", "Germany", "France", "Spain", "Italy", "Netherlands", "Portugal", "Greece", "Poland"]);
+
+// US state codes, minus those that are also country codes people write after a city (IN, DE, IL, CO, ID)
+const US_STATE = /,\s*(?:A[LKZR]|CA|CT|DC|FL|GA|HI|IA|K[SY]|LA|M[EDAINSOT]|N[EVHJMYCD]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[TA]|W[AVIY])(?=$|[\s,;)])/;
+// every country a location text names, by name or big city
+export function countriesIn(text) {
+  const out = new Set();
+  for (const seg of String(text || "").split(/[;|•\n]/)) {
+    let found = false;
+    for (const c of COUNTRIES) {
+      if (hasAlias(seg, c)) { out.add(c.name); found = true; continue; }
+      if (!c.cities.length || !words(c.cities).test(seg)) continue;
+      const only = seg.trim().match(/^[^,]+,[^,]+$/) && EUROPE.has(c.name);     // "Cambridge, MA", "London, Ontario"
+      out.add(only && /,\s*(Ontario|ON)$/.test(seg.trim()) ? "Canada" : only && (FULL.test(seg) || US_STATE.test(seg)) ? "United States" : c.name); found = true;
+    }
+    if (!found && (US_STATE.test(seg) || /\bUS-[A-Z]{2}\b/.test(seg))) out.add("United States");
+  }
+  return [...out];
+}
+const REGIONS = [...new Set(COUNTRIES.flatMap((c) => c.regions))];
+const regionsIn = (text) => REGIONS.filter((r) => words([r]).test(text));
+
+// Does this job's place fit the places you asked for?
+// "Remote, US" is remote for people in the US, so it doesn't fit "Remote worldwide" or "Remote India".
+export function placeOk(text, remote, wanted) {
+  const t = String(text || ""), named = countriesIn(t), regions = regionsIn(t), isRemote = remote || /\bremote\b|\banywhere\b|work from home/i.test(t);
+  const open = WORLDWIDE.test(t) || (!named.length && !regions.length);
+  return wanted.some((loc) => {
+    const l = String(loc).trim(), m = l.match(/^remote\b[\s,:(-]*(.*?)\)?$/i);
+    if (!m) { const c = findCountry(l); return c ? named.includes(c.name) : !!l && words([l]).test(t); }
+    if (!isRemote) return false;
+    if (open) return true;
+    const where = m[1].toLowerCase();
+    if (!where || /^(worldwide|anywhere|global)/.test(where)) return false;
+    const c = findCountry(where);
+    if (c) return named.includes(c.name) || regions.some((r) => c.regions.includes(r));
+    // a region: named itself, a part of it (DACH in Europe), or a country in it
+    const inside = COUNTRIES.filter((x) => x.regions.includes(where));
+    return inside.length ? named.some((n) => inside.some((x) => x.name === n)) || regions.some((r) => inside.some((x) => x.regions.includes(r))) : words([where]).test(t);
+  });
+}
+// certain enough to drop: it names places, and none of them fit
+export const elsewhere = (text, wanted) => (countriesIn(text).length > 0 || regionsIn(String(text || "")).length > 0) && !placeOk(text, true, wanted);

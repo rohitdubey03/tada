@@ -2,6 +2,7 @@
 // the background worker at any time without losing progress.
 import { DEFAULT_SETTINGS } from "../core/defaults.js";
 import { validateProfile, profileSearchHash } from "../core/profile.js";
+import { elsewhere } from "../core/places.js";
 import { titleMatch, alreadyApplied } from "../core/filters.js";
 import { analyze } from "../core/analyze.js";
 import { scoreJob } from "../core/score.js";
@@ -138,7 +139,7 @@ async function processItem(db, deps, run, item, settings, boards) {
   const applied = deps._applied;
   for (const l of res.listings) {
     const match = titleMatch(l.title, profile);
-    if (!match || alreadyApplied(l.company, l.title, applied)) continue;
+    if (!match || elsewhere(l.location, profile.locations) || alreadyApplied(l.company, l.title, applied)) continue;
     const key2 = jobKey(l.company, l.title, l.location);
     const existing = await db.getJob(key2);
     const known = await db.getListing(listingId(l));
