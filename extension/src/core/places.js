@@ -155,6 +155,7 @@ export function countriesIn(text) {
   return [...out];
 }
 const REGIONS = [...new Set(COUNTRIES.flatMap((c) => c.regions))];
+export const regionNamed = (text) => regionsIn(String(text || "")).length > 0;
 const regionsIn = (text) => REGIONS.filter((r) => words([r]).test(text));
 
 // Does this job's place fit the places you asked for?
