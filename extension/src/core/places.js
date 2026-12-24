@@ -142,6 +142,7 @@ const US_STATE = /,\s*(?:A[LKZR]|CA|CT|DC|FL|GA|HI|IA|K[SY]|LA|M[EDAINSOT]|N[EVH
 export function countriesIn(text) {
   const out = new Set();
   for (const seg of String(text || "").split(/[;|•\n]/)) {
+    if (/\bUS-[A-Z]{2}-/.test(seg)) { out.add("United States"); continue; }     // "US-CA-Dublin"
     let found = false;
     for (const c of COUNTRIES) {
       if (hasAlias(seg, c)) { out.add(c.name); found = true; continue; }

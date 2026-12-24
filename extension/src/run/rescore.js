@@ -21,6 +21,11 @@ export async function archiveOldMismatches(db, now = new Date().toISOString()) {
     return own.length && !profiles.some((p) => fits(j, p)) && own.some((p) => letInByOldRule(j.title, p) || elsewhere(j.location, p.locations));
   });
   if (bad.length) await db.putJobs(bad.map((j) => ({ ...j, status: "archived", statusAt: now, history: [...(j.history || []), { status: "archived", at: now }] })));
+  // these sources also hid places written as a city only ("London"): look back again once, so those roles show up
+  for (const p of profiles) for (const src of ["boards", "workable", "arbeitnow", "relocateme"]) {
+    const cp = await db.getCheckpoint(p.id, src), back = new Date(Date.parse(now) - (p.lookbackDays || 7) * 864e5).toISOString();
+    if (cp && cp.at > back) await db.setCheckpoint(p.id, src, back, cp.hash);
+  }
   await db.setMeta("mismatchFix", FIX);
   return bad.length;
 }

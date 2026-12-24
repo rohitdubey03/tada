@@ -15,7 +15,7 @@ test("the roles from the screenshot don't fit", () => {
 });
 test("what you asked for still fits", () => {
   for (const l of ["Remote", "Remote (Worldwide)", "Anywhere", "Remote - India", "Remote, APAC", "Remote, EMEA", "Remote - France", "Remote (DACH)", "London", "London; New York", "London Area, United Kingdom", "Berlin, DE", "Munich", "Dubai", "Remote, US; Remote, UK", "Remote (US, Canada, Europe)"]) assert.equal(placeOk(l, /remote|anywhere/i.test(l), W), true, l);
-  for (const l of ["Paris", "Cambridge, MA", "London, Ontario", "Remote, LATAM", "Toronto"]) assert.equal(placeOk(l, false, W), false, l);
+  for (const l of ["Paris", "Cambridge, MA", "London, Ontario", "Remote, LATAM", "Toronto", "US-CA-Dublin"]) assert.equal(placeOk(l, false, W), false, l);
   assert.equal(placeOk("Remote, US", true, ["Remote United States"]), true); assert.equal(placeOk("Karlsruhe", false, ["Karlsruhe"]), true);
   assert.equal(elsewhere("Karlsruhe", W), false, "a place tada doesn't know isn't dropped as elsewhere");
 });
@@ -28,5 +28,6 @@ test("wrong-country roles already saved are archived if untouched", async () => 
   const db = await openDb("pf1"); await db.putProfile({ ...P({ keywords: ["data engineer"], locations: W, active: true }), id: "p1" });
   const J = (key, location, status) => ({ key, title: "Data Engineer", company: "C", location, status, listingIds: [], profileIds: ["p1"] });
   await db.putJobs([J("a", "Remote, US", "new"), J("b", "Remote, US", "applied"), J("c", "Berlin", "new"), J("d", "Remote", "new")]);
-  assert.equal(await archiveOldMismatches(db), 1); assert.equal((await db.getJob("a")).status, "archived");
+  await db.setCheckpoint("p1", "boards", "2026-12-24T06:00:00.000Z", "h"); await db.setCheckpoint("p1", "linkedin", "2026-12-24T06:00:00.000Z", "h");
+  assert.equal(await archiveOldMismatches(db, "2026-12-24T09:00:00.000Z"), 1); assert.equal((await db.getCheckpoint("p1", "boards")).at.slice(0, 10), "2026-12-17"); assert.equal((await db.getCheckpoint("p1", "linkedin")).at.slice(0, 10), "2026-12-24"); assert.equal((await db.getJob("a")).status, "archived");
 });
