@@ -95,19 +95,23 @@ export function sortJobs(list, key = "score", resumeSkills = [], runs = []) {
 // What a run actually did: how many searches each source made, why a source made none,
 // how far back it looked, and whether it was a quiet run (nothing new in a short window).
 const REMOTE_ONLY = new Set(["remotive", "himalayas", "remoteok", "jobicy", "weworkremotely", "workingnomads"]);
+const SITE = { linkedin: "LinkedIn", workable: "Workable", remoterocketship: "Remote Rocketship" };
 // a run's problem in plain words
 export function plainFailure(f) {
   const where = f.match(/ on '(.+) @ (.+)'$/), what = where ? `the search for “${where[1]}” in ${where[2]}` : "one search";
   if (/^linkedin: 429/.test(f)) return `LinkedIn was too busy to answer ${what}. The next run covers it.`;
-  if (/^linkedin: page format/.test(f)) return `LinkedIn sent an unreadable page for ${what}. The next run covers it.`;
+  if (/^linkedin: (unreadable page|page format)/.test(f)) return `LinkedIn sent an unreadable page for ${what}. The next run covers it.`;
+  const stop = f.match(/^(\w+): stopped after 3 errors in a row for (.+); will retry next run$/);
+  if (stop) return `${SITE[stop[1]] || stop[1]} failed 3 times in a row, so its remaining searches for “${stop[2]}” were skipped. The next run covers them.`;
   return f;
 }
 
+// Before 0.16.2 a LinkedIn search with no results was saved as "page format not recognised": counted apart, it was never a problem.
 // problems as short lines; dead career pages (listed one by one in older runs) become a single line
 export function runProblems(run) {
-  const all = run.summary?.failures || [], dead = all.filter((f) => /^boards: .*HTTP (404|410)$/.test(f)), other = all.filter((f) => !dead.includes(f));
+  const every = run.summary?.failures || [], all = every.filter((f) => !/^linkedin: page format not recognised/.test(f)), dead = all.filter((f) => /^boards: .*HTTP (404|410)$/.test(f)), other = all.filter((f) => !dead.includes(f));
   const names = [...dead.map((f) => f.match(/^boards: (.+?) \(/)?.[1] || f), ...Object.values(run.goneBoards || {})];
-  return { problems: other.map((f) => ({ text: plainFailure(f), raw: f })), gone: [...new Set(names)] };
+  return { problems: other.map((f) => ({ text: plainFailure(f), raw: f })), gone: [...new Set(names)], empty: every.length - all.length };
 }
 
 export function explainRun(run) {

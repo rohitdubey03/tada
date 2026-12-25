@@ -315,9 +315,10 @@ async function runsView() {
         h("span.muted" + (p.note.startsWith("skipped") ? ".warn" : ""), { style: "font-size:12px" }, p.note),
         h("span.mono", `${p.listings} seen`), h("span.mono", `${p.newJobs} new`), bad(p) ? h("span.chip.amber", `${bad(p)} problem${bad(p) > 1 ? "s" : ""}`) : h("span.chip.mint", "ok"))),
       ...(() => {
-        const { problems, gone } = runProblems(r), line = (x) => h("div.console-row", h("span.sub.warn", { title: x.raw }, x.text));
+        const { problems, gone, empty } = runProblems(r), line = (x) => h("div.console-row", h("span.sub.warn", { title: x.raw }, x.text));
         const fold = (label, kids) => h("details.fold", h("summary.sub", label), ...kids);
         return [...problems.slice(0, 3).map(line), problems.length > 3 ? fold(`${problems.length - 3} more`, problems.slice(3).map(line)) : "",
+          empty ? h("div.console-row", h("span.sub", `${empty} LinkedIn search${empty === 1 ? "" : "es"} had no new jobs.`)) : "",
           gone.length ? fold(`${gone.length} compan${gone.length === 1 ? "y's career page has" : "ies' career pages have"} gone. Nothing to do: tada stops checking a page that stays gone.`, [h("div.console-row", h("span.sub", gone.join(", ")))]) : ""];
       })());
   }));

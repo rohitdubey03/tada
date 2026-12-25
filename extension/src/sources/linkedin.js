@@ -42,13 +42,16 @@ export function applyType(html) {
   return /apply-link-onsite/.test(html) ? "easy" : /apply-link-offsite/.test(html) ? "site" : null;
 }
 
+// LinkedIn's answer when there is nothing to show: a doctype and an empty comment, no text and no other tags
+const blank = (html) => !html.replace(/<!--[\s\S]*?-->|<!doctype[^>]*>|<\/?(html|head|body)\b[^>]*>/gi, "").trim();
+
 // is this posting still up? null = couldn't tell (blocked, blank, offline)
 async function checkPosting(sourceId, http) {
   const id = `linkedin:${sourceId}`;
   try {
     const r = await http.get(POSTING + sourceId);
     if (r.status === 404 || r.status === 410) return { id, gone: true };
-    if (r.status !== 200 || !r.text.trim()) return null;
+    if (r.status !== 200 || blank(r.text)) return null;
     return { id, gone: /class="[^"]*closed-job/.test(r.text), ...(applyType(r.text) ? { apply: applyType(r.text) } : {}) };
   } catch { return null; }
 }
@@ -68,9 +71,9 @@ export const linkedin = {
       const where = `'${it.params.kw} @ ${it.params.loc}'`;
       if (r.status !== 200) return { listings: [], next: [], failure: `linkedin: HTTP ${r.status} on ${where}` };
       const body = r.text.trim();
-      if (!body) return { listings: [], next: [] };
+      if (blank(body)) return { listings: [], next: [] };
       const listings = parseCards(body);
-      if (!listings.length) return { listings: [], next: [], failure: `linkedin: page format not recognised on ${where}` };
+      if (!listings.length) return { listings: [], next: [], failure: `linkedin: unreadable page on ${where}` };
       const next = listings.length >= 10 && it.params.page < MAX_PAGE ? [item({ id: it.profileId }, it.params.kw, it.params.loc, it.params.page + 1)] : [];
       return { listings, next };
     });

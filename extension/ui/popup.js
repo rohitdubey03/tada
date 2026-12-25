@@ -2,6 +2,7 @@ import { db, h, icon, send, ago, toast, seg, themeButton, SOURCE_LABEL } from ".
 import { mascot } from "./mascot.js";
 import { followUpDue } from "../src/core/personal.js";
 import { needsWelcome } from "../src/core/welcome.js";
+import { runProblems } from "../src/ui/viewmodel.js";
 import { isFresh } from "../src/core/fresh.js";
 import { hideClosed, hideOff } from "../src/core/closed.js";
 
@@ -60,7 +61,7 @@ async function render() {
   const ps = running ? Object.values(s.active.perSource) : [];
   const total = ps.reduce((a, p) => a + p.queued, 0), done = ps.reduce((a, p) => a + p.done, 0);
   const found = ps.reduce((a, p) => a + p.newJobs, 0);
-  const fails = run?.summary?.failures || [];
+  const fails = run ? runProblems(run).problems : [];
 
   tada.mood(running ? "searching" : "idle");
   if (wasRunning && !running && (run?.summary?.newJobs || 0) > 0) tada.mood("happy", 2400);
