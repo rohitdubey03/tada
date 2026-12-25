@@ -57,7 +57,7 @@ test("malformed page is a failure, not a crash", async () => {
   const { http } = fakeHttp([["seeMoreJobPostings", [[200, "<html><body>Please verify you are human</body></html>"]]]]);
   const p = P();
   const r = await linkedin.run(linkedin.plan(p, ctx(p))[0], http, ctx(p));
-  assert.deepEqual(r.listings, []); assert.match(r.failure, /format/);
+  assert.deepEqual(r.listings, []); assert.match(r.failure, /unreadable page/);
 });
 
 test("linkedin description", async () => {
