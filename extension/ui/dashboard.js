@@ -227,7 +227,7 @@ function roleRow(j) {
         visaChip(j),
         j.apply === "easy" && /linkedin\.com/.test(j.url || "") ? h("span.chip.faint", { title: "You apply on LinkedIn itself" }, "Easy Apply") : "",
         followUpDue(j, Date.now(), fuDays()) != null ? h("span.chip.amber", { title: "Applied a while ago with no update" }, icon("bell", 11), `follow up · ${followUpDue(j, Date.now(), fuDays())}d`) : ""),
-      h("div.sub.trunc", [j.company, j.location, postedAgo(j.postedDate)].filter(Boolean).join(" · ")))),
+      h("div.sub.trunc", [j.company, j.location, state.sort === "found" ? `found ${ago(j.firstSeen)}` : "", postedAgo(j.postedDate)].filter(Boolean).join(" · ")))),
     fitChip(j),
     h("span.chip.faint.hide-sm", MODE_LABEL[j.analysis?.workMode] || ""),
     h("span.mono.muted.hide-sm", j.analysis?.salary?.text || ""),
@@ -245,7 +245,7 @@ const when = (iso, dayOnly) => {
 };
 let listEl, countEl;
 function renderList() {
-  const list = sortJobs(filterJobs(jobs, { ...state.filters, lastVisit, runs, resumeSkills, followUpDays: fuDays(), now: Date.now(), watchlist: settings.watchlist || [] }), state.sort, resumeSkills, runs);
+  const list = sortJobs(filterJobs(jobs, { ...state.filters, lastVisit, runs, resumeSkills, followUpDays: fuDays(), now: Date.now(), watchlist: settings.watchlist || [] }), state.sort, resumeSkills);
   const shut = state.filters.closed || state.filters.showHidden ? 0 : jobs.filter(hideClosed).length;
   const off = state.filters.offTarget || state.filters.showHidden ? 0 : jobs.filter((j) => hideOff(j) && !hideClosed(j)).length;
   countEl.replaceChildren(`${list.length} of ${jobs.length} roles`, ...(off ? [" · ", h("button.link", { title: "Saved earlier, but they don't fit your keywords or locations any more", onclick: () => { state.view = null; state.filters = { offTarget: true, showFlagged: true }; render(); } }, `${off} outside your search, hidden`)] : []), ...(shut ? [" · ", h("button.link", { onclick: () => { state.view = null; state.filters = { closed: true, showFlagged: true, showHidden: true }; render(); } }, `${shut} closed, hidden`)] : []));

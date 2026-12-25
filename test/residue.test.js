@@ -19,9 +19,11 @@ test("the green dot means: found by the latest run and not opened", () => {
 });
 test("a new run that has found nothing yet doesn't leave the previous run's roles marked", () => assert.equal(filterJobs([old, older], { ...savedView("Latest run"), runs }).length, 0));
 test("Latest run view, opened ones included", () => assert.deepEqual(filterJobs([now1, now2, old, { ...now1, key: "x", status: "clicked" }], { ...savedView("Latest run"), runs }).map((j) => j.key).sort(), ["a", "b", "x"]));
-test("recently found: grouped by run, best match first inside each", () => {
-  const list = sortJobs([older, old, now1, now2], "found", [], runs); assert.deepEqual(list.map((j) => j.key), ["b", "a", "c", "d"]);
-  const g = runGroups(list, runs); assert.deepEqual(g.map((x) => [x.latest, x.jobs.map((j) => j.key).join("")]), [[true, "ba"], [false, "c"], [false, "d"]]); assert.equal(g[0].at, runs[0].startedAt); assert.equal(g[2].run, null);
+test("recently found: newest first, whatever the score, with a heading per run", () => {
+  const list = sortJobs([older, old, now1, now2], "found", [], runs); assert.deepEqual(list.map((j) => j.key), ["a", "b", "c", "d"]);
+  const g = runGroups(list, runs); assert.deepEqual(g.map((x) => [x.latest, x.jobs.map((j) => j.key).join("")]), [[true, "ab"], [false, "c"], [false, "d"]]); assert.equal(g[0].at, runs[0].startedAt); assert.equal(g[2].run, null);
+  const same = [J("lo", now1.firstSeen, { score: 1 }), J("hi", now1.firstSeen, { score: 9 })]; assert.deepEqual(sortJobs(same, "found", [], runs).map((j) => j.key), ["hi", "lo"], "found by the same search: best match first");
+  const saved = J("s", "2026-12-24T18:00:00.000Z"); assert.deepEqual(sortJobs([old, saved, now1], "found", [], runs).map((j) => j.key), ["a", "s", "c"], "saved between runs");
 });
 
 test("a visit: reloading keeps it, coming back after a break starts a new one", () => {

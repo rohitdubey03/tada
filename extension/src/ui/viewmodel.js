@@ -1,7 +1,7 @@
 import { HEADERS, toRow } from "../sync/sheets.js";
 import { countriesIn } from "../core/places.js";
 import { hideClosed, hideOff } from "../core/closed.js";
-import { foundAt, inLatest, postedDays } from "../core/fresh.js";
+import { inLatest, postedDays } from "../core/fresh.js";
 import { followUpDue, isWatched } from "../core/personal.js";
 
 const HIDDEN = new Set(["archived", "skip"]);
@@ -80,13 +80,12 @@ export function fitFor(job, resumeSkills) {
 
 export const SORTS = [["score", "Best match"], ["fit", "Resume fit"], ["posted", "Newest posted"], ["found", "Recently found"], ["company", "Company A–Z"]];
 
-export function sortJobs(list, key = "score", resumeSkills = [], runs = []) {
-  const at = key === "found" ? new Map(list.map((j) => [j, foundAt(j, runs)])) : null;
+export function sortJobs(list, key = "score", resumeSkills = []) {
   const by = {
     score: (a, b) => b.score - a.score,
     fit: (a, b) => (fitFor(b, resumeSkills)?.pct ?? -1) - (fitFor(a, resumeSkills)?.pct ?? -1) || b.score - a.score,
     posted: (a, b) => (b.postedDate || "").localeCompare(a.postedDate || "") || b.score - a.score,
-    found: (a, b) => at.get(b).localeCompare(at.get(a)) || b.score - a.score || (b.firstSeen || "").localeCompare(a.firstSeen || ""),
+    found: (a, b) => (b.firstSeen || "").localeCompare(a.firstSeen || "") || b.score - a.score,
     company: (a, b) => (a.company || "").localeCompare(b.company || "", undefined, { sensitivity: "base" }) || b.score - a.score,
   }[key] || ((a, b) => b.score - a.score);
   return [...list].sort(by);

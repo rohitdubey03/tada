@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "tada",
-  "version": "0.16.2",
+  "version": "0.16.3",
   "description": "tada finds jobs that fit you, scores them and tracks your applications.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA3ZwN6uBsHTqdrcixLvzPmPHOrOCXlQ09kuAGwBlyf4Lo/SM5CdCCnp2/J52mH4B/VCIM7EUzE3DpK197l5lbFtPL/iEXeJ0MgoJ6442LazDhxNqtIw97gbSoyuyreD2Fe0+OjYwaGoQ7H7R6AFJXY50wUaRwKtXf/QyqmswBNgc7ACOf9Fh4n+OVn5yIPeJ96TS0XsYdnvUDavjP5rWoedGXrZEF20NBqauYvBshGj1sUBzGXc2JSVWvA7DS5WyCv9kfTWJjUeytm1sFpkJ6DDEb4Qy1eIdfLheJ9rFh1tBF8Piri3NPMgwHaVVHNvmu0cZ8iDiRquNGqSvuo2HIEwIDAQAB",
   "background": {
