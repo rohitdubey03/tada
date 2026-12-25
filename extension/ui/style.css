@@ -145,6 +145,8 @@ select.input.sm { padding-right: 1.75rem; }
 .roles { display: grid; }
 .role { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr) auto auto auto 6.5rem 2rem 1.25rem; align-items: center; gap: .875rem; padding: .7rem .875rem; cursor: pointer; box-shadow: inset 0 1px 0 rgb(var(--hair) / .06); transition: background .12s; }
 .role:first-child { box-shadow: none; }
+.run-head { display: flex; align-items: baseline; gap: .5rem; padding: .875rem .875rem .5rem; box-shadow: inset 0 1px 0 rgb(var(--hair) / .06); }
+.run-head:first-child { box-shadow: none; }
 .who { display: flex; align-items: center; gap: .75rem; min-width: 0; }
 .logo { position: relative; flex: none; display: grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: 10px; overflow: hidden;
   background: hsl(var(--h) 55% 50% / .16); color: hsl(var(--h) 70% 74%); box-shadow: inset 0 0 0 1px hsl(var(--h) 50% 60% / .18); font-weight: 650; font-size: 13px; letter-spacing: -.02em; }

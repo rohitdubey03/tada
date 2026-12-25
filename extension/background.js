@@ -2,7 +2,7 @@
 import { openDb } from "./src/store/db.js";
 import { createHttp } from "./src/sources/http.js";
 import { SOURCES } from "./src/sources/index.js";
-import { tick, getSettings, cancelRun, requestRun, takePendingRun } from "./src/run/orchestrator.js";
+import { tick, getSettings, cancelRun, requestRun, takePendingRun, endStalled } from "./src/run/orchestrator.js";
 import { nextRunTimes, missedRun } from "./src/run/schedule.js";
 import { updateBoards } from "./src/run/boardlist.js";
 import { starterFor } from "./src/core/defaults.js";
@@ -16,6 +16,7 @@ import { buildDigest, findChatId, sendTelegram } from "./src/sync/telegram.js";
 import { sendWhatsApp, normPhone } from "./src/sync/whatsapp.js";
 import { rescorePersonal, rescoreAll, repairSaved } from "./src/run/rescore.js";
 import { applyMails, undoMail, pollFeed } from "./src/sync/gmail.js";
+import { postedDays } from "./src/core/fresh.js";
 import { hideOff } from "./src/core/closed.js";
 import { withApplyLink } from "./src/core/direct.js";
 import { needsWelcome } from "./src/core/welcome.js";
@@ -106,9 +107,10 @@ let stepping = false;
 async function step() {
   if (stepping) return;
   stepping = true;
-  let again = false;
+  let again = false, restart = false;
   try {
     const d = await db();
+    if (await endStalled(d, Date.now())) { restart = true; return; }
     const r = await tick(d, await deps(), 20000);
     if (r.done) {
       if (!r.idle && !r.stopped) await afterRun(d, r.run);
@@ -121,7 +123,7 @@ async function step() {
     } else again = true;
   } catch (e) {
     console.error("tick failed", e);
-  } finally { stepping = false; }
+  } finally { stepping = false; if (restart) begin("catch-up").catch((e) => console.error("restart", e)); }
   if (again) setTimeout(step, 100);
 }
 
@@ -141,8 +143,8 @@ async function afterRun(d, run) {
     const byProfile = {};
     for (const j of jobs) for (const p of j.profileIds) byProfile[p] = (byProfile[p] || 0) + 1;
     const lines = Object.entries(byProfile).map(([p, n]) => `${n} new for ${run.profiles[p]?.name || "profile"}`);
-    const today = jobs.filter((j) => j.postedDate && Date.now() - Date.parse(`${j.postedDate}T23:59:59Z`) <= 86400000).length;
-    if (today) lines.unshift(`${today} posted in the last day: apply early`);
+    const today = jobs.filter((j) => j.postedDate && postedDays(j.postedDate) <= 1).length;
+    if (today) lines.unshift(`${today} posted since yesterday: apply early`);
     if (failures) lines.push(`${failures} source problem${failures > 1 ? "s" : ""} (see Runs)`);
     chrome.notifications.create(`run|${run.id}`, { type: "basic", iconUrl: "icons/128.png", title: jobs.length ? `${jobs.length} new roles` : "tada: run finished", message: lines.join("\n") || "No new roles" });
   }
@@ -205,10 +207,18 @@ chrome.alarms.onAlarm.addListener(async (a) => {
   else if (a.name === "registers") await registers().catch((e) => console.warn("registers", e));
 });
 chrome.notifications.onClicked.addListener((id) => {
-  const view = id.startsWith("watch|") ? "#watchlist" : id.startsWith("follow|") ? "#followup" : id.startsWith("run|") ? "#new" : "";
-  chrome.tabs.create({ url: chrome.runtime.getURL("ui/dashboard.html") + view });
+  const view = id.startsWith("watch|") ? "#watchlist" : id.startsWith("follow|") ? "#followup" : id.startsWith("run|") ? "#run" : "";
+  openDashboard(view);
   chrome.notifications.clear(id);
 });
+
+// one dashboard: go to the open one rather than leaving old copies behind
+async function openDashboard(view = "") {
+  const url = chrome.runtime.getURL("ui/dashboard.html"), [tab] = await chrome.tabs.query({ url: `${url}*` }).catch(() => []);
+  if (!tab) return chrome.tabs.create({ url: url + view });
+  await chrome.tabs.update(tab.id, { active: true, ...(view ? { url: url + view } : {}) });
+  await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+}
 
 // once a day at most: roles sitting at Applied past the follow-up window
 async function followUpNotice(d, s) {
@@ -377,6 +387,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       }
       case "settingsChanged": await scheduleAlarms(); return { ok: true };
       case "syncNow": await sheets.sync(d); return { ok: true };
+      case "openDashboard": await openDashboard(msg.view); return {};
       case "refreshRegisters": return { report: await registers(true) };
       case "telegramConnect": {
         const chat = await findChatId(fetch, msg.token.trim());

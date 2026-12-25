@@ -1,6 +1,7 @@
 import { HEADERS, toRow } from "../sync/sheets.js";
 import { countriesIn } from "../core/places.js";
 import { hideClosed, hideOff } from "../core/closed.js";
+import { foundAt, inLatest, postedDays } from "../core/fresh.js";
 import { followUpDue, isWatched } from "../core/personal.js";
 
 const HIDDEN = new Set(["archived", "skip"]);
@@ -8,8 +9,9 @@ const IN_PROGRESS = new Set(["applied", "assessment", "interview", "offer"]);
 
 export const SAVED_VIEWS = [
   { name: "Best matches", filters: { minScore: 5 } },
+  { name: "Latest run", filters: { latestRun: true } },
   { name: "New since last visit", filters: { sinceLastVisit: true } },
-  { name: "Posted today", filters: { fresh: true } },
+  { name: "Posted since yesterday", filters: { fresh: true } },
   { name: "Remote eligible", filters: { workMode: "remote_eligible" } },
   { name: "Visa or relocation help", filters: { sponsorship: "confirmed" } },
   { name: "Shortlisted", filters: { status: "shortlisted" } },
@@ -38,8 +40,7 @@ export function filterJobs(jobs, f = {}) {
     if (f.inProgress && !IN_PROGRESS.has(j.status)) return false;
     if (f.fresh) {
       const t = f.now ?? Date.now();
-      const posted = j.postedDate ? Date.parse(`${j.postedDate}T23:59:59Z`) : Date.parse(j.firstSeen);
-      if (!(t - posted <= 86400000)) return false;
+      if (!(postedDays(j.postedDate || j.firstSeen, t) <= 1)) return false;
     }
     if (f.followUp && followUpDue(j, f.now ?? Date.now(), f.followUpDays ?? 7) == null) return false;
     if (f.watched && !isWatched(j, f.watchlist)) return false;
@@ -52,6 +53,7 @@ export function filterJobs(jobs, f = {}) {
     if (f.workMode && j.analysis?.workMode !== f.workMode) return false;
     if (f.sponsorship && j.analysis?.sponsorship !== f.sponsorship) return false;
     if (f.minScore != null && f.minScore !== "" && j.score < Number(f.minScore)) return false;
+    if (f.latestRun && !inLatest(j, f.runs)) return false;
     if (f.sinceLastVisit && f.lastVisit && !(j.firstSeen > f.lastVisit)) return false;
     if (f.minFit && (fitFor(j, f.resumeSkills)?.pct ?? -1) < Number(f.minFit)) return false;
     if (text && !`${j.title} ${j.company} ${j.location} ${j.notes || ""}`.toLowerCase().includes(text)) return false;
@@ -78,12 +80,13 @@ export function fitFor(job, resumeSkills) {
 
 export const SORTS = [["score", "Best match"], ["fit", "Resume fit"], ["posted", "Newest posted"], ["found", "Recently found"], ["company", "Company A–Z"]];
 
-export function sortJobs(list, key = "score", resumeSkills = []) {
+export function sortJobs(list, key = "score", resumeSkills = [], runs = []) {
+  const at = key === "found" ? new Map(list.map((j) => [j, foundAt(j, runs)])) : null;
   const by = {
     score: (a, b) => b.score - a.score,
     fit: (a, b) => (fitFor(b, resumeSkills)?.pct ?? -1) - (fitFor(a, resumeSkills)?.pct ?? -1) || b.score - a.score,
     posted: (a, b) => (b.postedDate || "").localeCompare(a.postedDate || "") || b.score - a.score,
-    found: (a, b) => (b.firstSeen || "").localeCompare(a.firstSeen || "") || b.score - a.score,
+    found: (a, b) => at.get(b).localeCompare(at.get(a)) || b.score - a.score || (b.firstSeen || "").localeCompare(a.firstSeen || ""),
     company: (a, b) => (a.company || "").localeCompare(b.company || "", undefined, { sensitivity: "base" }) || b.score - a.score,
   }[key] || ((a, b) => b.score - a.score);
   return [...list].sort(by);

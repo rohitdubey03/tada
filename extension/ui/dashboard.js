@@ -16,6 +16,7 @@ import { STATUSES } from "../src/core/defaults.js";
 import * as XLSX from "../vendor/xlsx.mjs";
 import { startTour } from "./tour.js";
 import { needsWelcome } from "../src/core/welcome.js";
+import { isFresh, nextVisit, postedAgo, runGroups } from "../src/core/fresh.js";
 import { hideClosed, hideOff } from "../src/core/closed.js";
 import { loadVisaList, visaRolesFor, filterVisa, visaScope, saveVisaRole, sponsorOf, COUNTRIES, FAMILIES } from "../src/core/visalist.js";
 import { getSettings } from "../src/run/orchestrator.js";
@@ -26,7 +27,7 @@ let wasRunning = false;
 
 const app = document.getElementById("app");
 const state = { tab: "roles", view: "Best matches", filters: savedView("Best matches"), open: new Set() };
-let d, mailLog = [], logos = {}, registers = {}, jobs = [], profiles = [], lastVisit, urls = new Map(), sheetUrl, resumeSkills = [], settings = {}, setup = {};
+let d, mailLog = [], logos = {}, registers = {}, jobs = [], runs = [], profiles = [], lastVisit, urls = new Map(), sheetUrl, resumeSkills = [], settings = {}, setup = {};
 state.sort = (() => { try { return localStorage.getItem("jf.sort") || "score"; } catch { return "score"; } })();
 
 // a practice role, shown only during the tour when no real roles have arrived; never saved
@@ -39,7 +40,7 @@ const saveJob = async (j, ...fields) => { if (!j.demo) await d.updateJob(j.key, 
 
 async function load() {
   d = await db;
-  [jobs, profiles] = await Promise.all([d.allJobs(), d.getProfiles()]);
+  [jobs, profiles, runs] = await Promise.all([d.allJobs(), d.getProfiles(), d.getRuns(60)]);
   if (demo && !jobs.length) jobs = [demo];
   urls = new Map((await d.allListings()).map((l) => [l.id, l.url]));
   ({ sheetUrl } = await chrome.storage.local.get("sheetUrl"));
@@ -53,7 +54,12 @@ async function load() {
     watch: (settings.watchlist || []).length > 0, run: (await d.getRuns(1)).some((r) => r.status === "done"), dismissed: !!(await d.getMeta("onboardingDismissed")) };
 }
 
-const posted = (j) => (j.postedDate ? ago(`${j.postedDate}T12:00:00Z`).replace(" h ago", "h ago") : "");
+const drafts = new Map();   // notes typed but not saved yet, so a refresh doesn't wipe them
+// "New since last visit" counts from the last time you were here, not from the last reload
+async function visit() {
+  const v = nextVisit(await d.getMeta("visit"), Date.now(), await d.getMeta("lastVisit"));
+  lastVisit = v.since; await d.setMeta("visit", v);
+}
 
 async function openRole(j, url) {
   if (j.demo) { toast("This is a practice role. Real ones open the listing."); return; }
@@ -114,7 +120,7 @@ async function toggleWatch(j) {
 
 function statusPill(j) {
   const sel = h("select.pill" + (STATUS_TONE[j.status] ? "." + STATUS_TONE[j.status] : ""), { "aria-label": "Status", onclick: (e) => e.stopPropagation(),
-    onchange: (e) => setStatus(j, e.target.value) },
+    onchange: (e) => { e.target.blur(); setStatus(j, e.target.value); } },
     ...STATUSES.map((s) => h("option", { value: s, selected: s === j.status }, s)));
   return sel;
 }
@@ -145,7 +151,7 @@ function visaBlock(j) {
 
 function detail(j) {
   const a = j.analysis || {};
-  const notes = h("textarea.input", { rows: 3, value: j.notes || "", placeholder: "Notes. These sync to the Google Sheet." });
+  const notes = h("textarea.input", { rows: 3, value: drafts.get(j.key) ?? j.notes ?? "", oninput: (e) => drafts.set(j.key, e.target.value), placeholder: "Notes. These sync to the Google Sheet." });
   return h("div.detail",
     h("div.col",
       h("div.lbl", "Why it scored ", h("span.mono", String(j.score))),
@@ -174,7 +180,7 @@ function detail(j) {
       notes,
       h("div.row", h("span.sub.grow", `First seen ${ago(j.firstSeen)} · last seen ${ago(j.lastSeen)}${j.appliedAuto ? " · marked applied automatically" : ""}`),
         h("button.ghost", { title: "Find roles like this one: tada compares skills and key phrases", onclick: () => moreLikeThis(j) }, icon("plus"), "More like this"),
-        h("button.ghost", { onclick: async () => { j.notes = notes.value; j.notesAt = new Date().toISOString(); await saveJob(j, "notes", "notesAt"); toast("Notes saved"); } }, "Save notes"))));
+        h("button.ghost", { onclick: async () => { j.notes = notes.value; j.notesAt = new Date().toISOString(); drafts.delete(j.key); await saveJob(j, "notes", "notesAt"); toast("Notes saved"); } }, "Save notes"))));
 }
 
 // the company's logo when a job source gave one, a coloured monogram otherwise (and if the image fails)
@@ -215,13 +221,13 @@ function roleRow(j) {
   const row = h("div.role" + (isOpen ? ".open" : "") + (state.focus === j.key ? ".focus" : "") + (j.status !== "new" ? ".seen" : "") + (j.closedAt ? ".closed" : ""), { "data-key": j.key, onclick: () => { isOpen ? state.open.delete(j.key) : state.open.add(j.key); renderList(); } },
     h("span.score." + scoreTone(j.score), String(j.score)),
     h("div.who", companyLogo(j.company), h("div", { style: "min-width:0" },
-      h("div.row", j.firstSeen > lastVisit ? h("span.fresh", { title: "Found since your last visit" }) : "", h("a.t.trunc", { href: j.url, "data-open": j.key, title: /linkedin\.com$/.test(hostOf(j.url)) && j.apply !== "easy" && settings.skipLinkedin !== false ? "Opens the employer's page, by way of LinkedIn (marks it opened)" : `Opens ${hostOf(j.url)} (marks it opened)`, onclick: (e) => { e.stopPropagation(); if (byBrowser(e)) return; e.preventDefault(); openRole(j); } }, j.title),
+      h("div.row", isFresh(j, runs) ? h("span.fresh", { title: "Found by the latest run, not opened yet" }) : "", h("a.t.trunc", { href: j.url, "data-open": j.key, title: /linkedin\.com$/.test(hostOf(j.url)) && j.apply !== "easy" && settings.skipLinkedin !== false ? "Opens the employer's page, by way of LinkedIn (marks it opened)" : `Opens ${hostOf(j.url)} (marks it opened)`, onclick: (e) => { e.stopPropagation(); if (byBrowser(e)) return; e.preventDefault(); openRole(j); } }, j.title),
         j.closedAt ? h("span.chip.ember", { title: `No longer listed. tada noticed ${ago(j.closedAt)}.` }, "closed") : "",
         j.hardFail?.length ? h("span.chip.ember", "flagged") : "",
         visaChip(j),
         j.apply === "easy" && /linkedin\.com/.test(j.url || "") ? h("span.chip.faint", { title: "You apply on LinkedIn itself" }, "Easy Apply") : "",
         followUpDue(j, Date.now(), fuDays()) != null ? h("span.chip.amber", { title: "Applied a while ago with no update" }, icon("bell", 11), `follow up · ${followUpDue(j, Date.now(), fuDays())}d`) : ""),
-      h("div.sub.trunc", [j.company, j.location, posted(j)].filter(Boolean).join(" · ")))),
+      h("div.sub.trunc", [j.company, j.location, postedAgo(j.postedDate)].filter(Boolean).join(" · ")))),
     fitChip(j),
     h("span.chip.faint.hide-sm", MODE_LABEL[j.analysis?.workMode] || ""),
     h("span.mono.muted.hide-sm", j.analysis?.salary?.text || ""),
@@ -232,15 +238,20 @@ function roleRow(j) {
   return isOpen ? [row, detail(j)] : [row];
 }
 
+// "today, 12:00 PM", "yesterday, 8:00 PM", "20 Dec, 8:00 PM"
+const when = (iso, dayOnly) => {
+  const t = new Date(iso), n = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5);
+  return [n === 0 ? "today" : n === 1 ? "yesterday" : t.toLocaleDateString([], { day: "numeric", month: "short" }), dayOnly ? "" : t.toLocaleTimeString([], { timeStyle: "short" })].filter(Boolean).join(", ");
+};
 let listEl, countEl;
 function renderList() {
-  const list = sortJobs(filterJobs(jobs, { ...state.filters, lastVisit, resumeSkills, followUpDays: fuDays(), now: Date.now(), watchlist: settings.watchlist || [] }), state.sort, resumeSkills);
+  const list = sortJobs(filterJobs(jobs, { ...state.filters, lastVisit, runs, resumeSkills, followUpDays: fuDays(), now: Date.now(), watchlist: settings.watchlist || [] }), state.sort, resumeSkills, runs);
   const shut = state.filters.closed || state.filters.showHidden ? 0 : jobs.filter(hideClosed).length;
   const off = state.filters.offTarget || state.filters.showHidden ? 0 : jobs.filter((j) => hideOff(j) && !hideClosed(j)).length;
   countEl.replaceChildren(`${list.length} of ${jobs.length} roles`, ...(off ? [" · ", h("button.link", { title: "Saved earlier, but they don't fit your keywords or locations any more", onclick: () => { state.view = null; state.filters = { offTarget: true, showFlagged: true }; render(); } }, `${off} outside your search, hidden`)] : []), ...(shut ? [" · ", h("button.link", { onclick: () => { state.view = null; state.filters = { closed: true, showFlagged: true, showHidden: true }; render(); } }, `${shut} closed, hidden`)] : []));
-  listEl.replaceChildren(...(list.length ? list.flatMap(roleRow)
-    : [h("div.empty", mascot(jobs.length ? "idle" : wasRunning ? "searching" : "sleepy", 84), h("div.lbl", jobs.length ? "Nothing matches these filters" : "No roles yet"),
-        h("div.sub", jobs.length ? "Try Everything, or lower the minimum score." : wasRunning ? "Searching. Roles appear here as they’re found." : settings.schedule?.paused ? "Click Run to search." : `Click Run, or wait for the next run (${(settings.schedule?.times || DEFAULT_SETTINGS.schedule.times).join(", ")}).`))]));
+  listEl.replaceChildren(...(list.length ? state.sort === "found" ? runGroups(list, runs).flatMap((g) => [h("div.run-head", h("span.lbl", g.latest ? (g.run.status === "running" ? "This run" : "Latest run") : g.run ? "Earlier run" : "Found earlier"), h("span.sub.grow", when(g.at, !g.run)), h("span.sub", `${g.jobs.length} role${g.jobs.length === 1 ? "" : "s"}`)), ...g.jobs.flatMap(roleRow)]) : list.flatMap(roleRow)
+    : [h("div.empty", mascot(jobs.length ? "idle" : wasRunning ? "searching" : "sleepy", 84), h("div.lbl", state.filters.latestRun && runs[0] ? (runs[0].status === "running" ? "Nothing new from this run yet" : "The latest run found nothing new that fits") : jobs.length ? "Nothing matches these filters" : "No roles yet"),
+        h("div.sub", state.filters.latestRun && runs[0] ? `It started ${when(runs[0].startedAt)}. Older roles are under the other views.` : jobs.length ? "Try Everything, or lower the minimum score." : wasRunning ? "Searching. Roles appear here as they’re found." : settings.schedule?.paused ? "Click Run to search." : `Click Run, or wait for the next run (${(settings.schedule?.times || DEFAULT_SETTINGS.schedule.times).join(", ")}).`))]));
   listEl.list = list;
 }
 
@@ -263,7 +274,7 @@ function filters() {
   const f = state.filters;
   const upd = (k) => (e) => { f[k] = e.target.value || undefined; state.view = null; render(); };
   const opt = (v, t, cur) => h("option", { value: v, selected: cur === v }, t);
-  const places = countriesOf(filterJobs(jobs, { ...f, country: undefined, text: "", lastVisit, resumeSkills, followUpDays: fuDays(), now: Date.now(), watchlist: settings.watchlist || [] }));
+  const places = countriesOf(filterJobs(jobs, { ...f, country: undefined, text: "", lastVisit, runs, resumeSkills, followUpDays: fuDays(), now: Date.now(), watchlist: settings.watchlist || [] }));
   if (f.country && !places.some(([c]) => c === f.country)) places.push([f.country, 0]);
   return h("div.toolbar",
     h("label.search", icon("search"), h("input.input", { placeholder: "Search title, company, notes", value: f.text || "", oninput: (e) => { f.text = e.target.value; renderList(); } })),
@@ -293,7 +304,7 @@ async function runsView() {
         h("div.grow", h("div.lbl", new Date(r.startedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })),
           h("div.sub", [r.trigger || "manual", r.status === "running" ? "running" : ago(r.finishedAt), e.searches ? `${e.searches} searches` : "", took && r.status !== "running" ? `took ${tookTxt}` : "",
             e.since ? `roles posted since ${clock(e.since)}` : ""].filter(Boolean).join(" · "))),
-        r.status === "cancelled" ? h("span.chip.faint", "stopped") : r.status === "interrupted" ? h("span.chip.faint", { title: "This run was cut off, for example by tada being reloaded. The next run covers what it missed." }, "interrupted") : "",
+        r.status === "cancelled" ? h("span.chip.faint", "stopped") : r.status === "interrupted" ? h("span.chip.faint", { title: "This run was cut off, for example by the computer sleeping or tada being reloaded. The next run covers what it missed." }, "interrupted") : "",
         r.status === "running" ? h("button.rec.stop", { onclick: stopRun }, "Stop") : h("span.chip" + (r.summary?.newJobs ? ".mint" : ""), `${r.summary?.newJobs ?? 0} new`),
         r.summary?.closed ? h("span.chip.faint", { title: "Roles that were taken down since the last run" }, `${r.summary.closed} closed`) : ""),
       // a quiet run looks broken unless it says why: it only looks for roles posted since the last run
@@ -479,7 +490,7 @@ function visaRow(r) {
   const save = async (e) => { e.target.disabled = true; await saveVisaRole(d, r, { settings: await getSettings(d), profiles }); await rescorePersonal(d); await load(); toast("Shortlisted. It's in Roles now."); render(); };
   return h("div.role.visa-role", companyLogo(r.company), h("div", { style: "min-width:0" },
       h("div.row", h("a.t.trunc", { href: r.url, ...(r.job ? { "data-open": r.job.key } : {}), target: "_blank", rel: "noopener noreferrer", title: `Opens ${hostOf(r.url)}`, onclick: (e) => { if (r.job && !byBrowser(e)) { e.preventDefault(); openRole(r.job); } } }, r.title), r.match && vf.scope !== "mine" ? h("span.chip.mint", { title: "Matches your search keywords" }, "your search") : ""),
-      h("div.sub.trunc", [r.company, r.location, r.posted ? ago(`${r.posted}T12:00:00Z`) : ""].filter(Boolean).join(" · ")),
+      h("div.sub.trunc", [r.company, r.location, postedAgo(r.posted)].filter(Boolean).join(" · ")),
       r.registered ? h("div.sub.trunc.faint", `${r.group === "check" ? "Name looks like" : "On the register as"} “${r.registered}”`) : ""),
     h("span.mono.muted.hide-sm", r.pay), h("span.chip.hide-sm" + tone, note),
     r.job ? h("span.chip.faint", { title: "Already in your roles" }, r.job.status) : h("button.ghost", { title: "Add to your roles as shortlisted", onclick: save }, icon("star", 13), "Save"));
@@ -521,24 +532,27 @@ async function render() {
   if (needsWelcome({ welcomed: await d.getMeta("welcomed"), runs: (await d.getRuns(1)).length, reviewed: await d.getMeta("profileReviewed") })) { location.replace("welcome.html"); return; }
   const wantsTour = location.hash === "#tour";
   if (wantsTour) history.replaceState(null, "", location.pathname);
-  lastVisit = (await d.getMeta("lastVisit")) || "1970-01-01";
-  const VIEW_HASH = { "#new": "New since last visit", "#watchlist": "Watchlist", "#followup": "Follow up", "#like": "Like your picks" };
-  if (VIEW_HASH[location.hash]) { state.view = VIEW_HASH[location.hash]; state.filters = savedView(state.view); history.replaceState(null, "", location.pathname); }
-  await d.setMeta("lastVisit", new Date().toISOString());
+  await visit();
+  const VIEW_HASH = { "#run": "Latest run", "#new": "New since last visit", "#watchlist": "Watchlist", "#followup": "Follow up", "#like": "Like your picks" };
+  const fromHash = () => { const v = VIEW_HASH[location.hash]; if (v) { state.tab = "roles"; state.view = v; state.filters = savedView(v); history.replaceState(null, "", location.pathname); } return !!v; };
+  fromHash();
+  addEventListener("hashchange", async () => { if (fromHash()) { await load(); render(); } });
   await render();
   watchOpens(openedElsewhere).catch((e) => console.warn("opens", e));
   if (wantsTour) tour();
-  // refresh while a run is going, and when statuses change elsewhere (auto-applied, sheet sync)
-  setInterval(async () => {
-    if (document.hidden || document.activeElement?.matches("textarea,input,select")) return;
-    const sig = () => mailLog.filter((e) => e.pending).length + jobs.map((j) => j.status + j.score + (j.closedAt || "")).join();
-    const before = sig(), count = jobs.length;
-    const s = await send({ type: "getStatus" }).catch(() => ({}));
+  // refresh while a run is going, when statuses change elsewhere (auto-applied, sheet sync), and when the day changes
+  const sig = () => [lastVisit, new Date().toDateString(), runs[0]?.id, runs[0]?.status, mailLog.filter((e) => e.pending).length, jobs.map((j) => j.status + j.score + (j.closedAt || "") + (j.offTarget || "")).join()].join("|");
+  let drawn = sig();
+  async function refresh(back) {
+    const count = jobs.length, s = await send({ type: "getStatus" }).catch(() => ({}));
     const flipped = !!s.active !== wasRunning;
-    await load();
+    await visit(); await load();
     setMood(s, jobs.length - count);
-    if (flipped) render();
-    else if (sig() !== before && state.tab !== "visa") { state.tab === "roles" ? renderList() : render(); }
-  }, 5000);
-  document.addEventListener("visibilitychange", async () => { if (!document.hidden) { await load(); state.tab === "roles" ? renderList() : state.tab === "visa" ? null : render(); } });
+    const now = sig(), changed = now !== drawn; drawn = now;
+    // the visa list keeps its place unless a run started or ended
+    if (flipped || (state.tab === "runs" && (s.active || changed))) render();
+    else if (state.tab !== "visa" && (changed || back)) { state.tab === "roles" ? renderList() : render(); }
+  }
+  setInterval(() => { if (!document.hidden && !document.activeElement?.matches("textarea,input,select")) refresh().catch((e) => console.warn("refresh", e)); }, 5000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(true).catch((e) => console.warn("refresh", e)); });
 })().catch((e) => app.replaceChildren(h("div.banner.err", { style: "margin:1rem" }, String(e.message || e))));

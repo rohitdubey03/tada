@@ -44,7 +44,7 @@ test("follow-up and watchlist views", () => {
 test("posted today view", () => {
   const now = Date.parse("2026-12-22T10:00:00Z");
   const list = [J({ title: "A", postedDate: "2026-12-22" }), J({ title: "B", postedDate: "2026-12-21" }), J({ title: "C", postedDate: "2026-12-19" }), J({ title: "D", postedDate: "", firstSeen: "2026-12-22T02:00:00Z" })];
-  assert.deepEqual(filterJobs(list, { ...savedView("Posted today"), now }).map((j) => j.title).sort(), ["A", "B", "D"]);
+  assert.deepEqual(filterJobs(list, { ...savedView("Posted since yesterday"), now }).map((j) => j.title).sort(), ["A", "B", "D"]);
 });
 
 test("country filter: counts, most first, unknown last", () => {

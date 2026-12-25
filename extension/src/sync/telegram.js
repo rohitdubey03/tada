@@ -4,7 +4,7 @@ import { hideOff } from "../core/closed.js";
 import { followUpDue, isWatched } from "../core/personal.js";
 
 export function buildDigest(jobs, { since, now = Date.now(), followUpDays = 7, watchlist = [], max = 10, minScore = 0 } = {}) {
-  const fresh = jobs.filter((j) => j.firstSeen > since && !j.hardFail?.length && !j.closedAt && !hideOff(j) && !["skip", "archived"].includes(j.status) && j.score >= minScore)
+  const fresh = jobs.filter((j) => j.firstSeen > since && !j.hardFail?.length && !j.closedAt && !hideOff(j) && j.status === "new" && j.score >= minScore)
     .sort((a, b) => b.score - a.score);
   const watched = fresh.filter((j) => isWatched(j, watchlist));
   const follow = jobs.filter((j) => followUpDue(j, now, followUpDays) != null);

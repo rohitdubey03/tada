@@ -293,14 +293,30 @@ export async function tick(db, deps, budgetMs = 20000) {
     // stopped while this item was running: leave the run as cancelled, save nothing more
     if ((await db.getMeta("activeRun")) !== runId) return { done: true, stopped: true, run: await db.getRun(runId) };
     await db.complete(item.id);
+    run.touchedAt = iso(deps.now());
     await db.putRun(run);
     if (deps.clock() - start >= budgetMs) return { done: false, run };
   }
 }
 
+// A run cut off hours ago (the computer slept or Chrome was closed) isn't continued: its roles would look like they
+// came from now. It ends where it stopped, sources it finished keep their progress, and a new run covers the rest.
+const STALLED = 60 * 60000;
+export async function endStalled(db, now) {
+  const runId = await db.getMeta("activeRun"), run = runId && await db.getRun(runId);
+  if (run?.status !== "running" || now - Date.parse(run.touchedAt || run.startedAt) <= STALLED) return null;
+  await db.clearQueue(runId);
+  for (const ps of Object.values(run.perSource)) if (ps.done >= ps.queued && !ps.failures.length && !ps.stopped) await db.setCheckpoint(ps.profileId, ps.source, run.startedAt, ps.hash);
+  Object.assign(run, { status: "interrupted", finishedAt: run.touchedAt || run.startedAt, summary: { newJobs: run.newJobKeys.length, failures: [], closed: run.closed || 0 } });
+  await db.putRun(run);
+  await db.setMeta("activeRun", null);
+  return run;
+}
+
 // Start a run, or say what's already happening. A wider or single-profile search asked for during a
 // run is remembered and started when the current one ends, instead of being silently dropped.
 export async function requestRun(db, deps, opts = {}) {
+  await endStalled(db, deps.now());
   const active = await db.getMeta("activeRun");
   const cur = active ? await db.getRun(active) : null;
   if (cur?.status === "running") {

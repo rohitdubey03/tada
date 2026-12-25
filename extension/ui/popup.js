@@ -2,6 +2,7 @@ import { db, h, icon, send, ago, toast, seg, themeButton, SOURCE_LABEL } from ".
 import { mascot } from "./mascot.js";
 import { followUpDue } from "../src/core/personal.js";
 import { needsWelcome } from "../src/core/welcome.js";
+import { isFresh } from "../src/core/fresh.js";
 import { hideClosed, hideOff } from "../src/core/closed.js";
 
 const app = document.getElementById("app");
@@ -15,9 +16,9 @@ let range = "";
 const RANGES = [["", "Since last"], ["1", "24 h"], ["3", "3 days"], ["7", "7 days"]];
 
 async function counts() {
-  const jobs = await (await db).allJobs();
+  const jobs = await (await db).allJobs(), runs = await (await db).getRuns(1);
   const c = { new: 0, clicked: 0, applied: 0 };
-  for (const j of jobs) if (!j.hardFail?.length && !hideClosed(j) && !hideOff(j) && c[j.status] !== undefined) c[j.status]++;
+  for (const j of jobs) if (!j.hardFail?.length && !hideClosed(j) && !hideOff(j) && c[j.status] !== undefined && (j.status !== "new" || isFresh(j, runs))) c[j.status]++;
   for (const j of jobs) if (["assessment", "interview", "offer"].includes(j.status)) c.applied++;
   const days = ((await (await db).getMeta("settings")) || {}).followUpDays ?? 7;
   c.followUp = jobs.filter((j) => followUpDue(j, Date.now(), days) != null).length;
@@ -81,11 +82,11 @@ async function render() {
           : h("div.console-row", { style: "display:grid;gap:.375rem;padding:.625rem .75rem .75rem" }, h("span.sub", { style: "padding-left:.125rem" }, "Run looks back"), seg(RANGES, range, (v) => { range = v; }, ".full"))),
       h("section.row", { style: "gap:.5rem" },
         ...[["new", "New", ""], ["clicked", "Opened", ""], ["applied", "Applied", "ok"]].map(([k, label, tone]) =>
-          h("div.tile.grow", h("div.mono" + (tone ? "." + tone : ""), { style: "font-size:20px;font-weight:600" }, c[k]), h("div.sub", label)))),
-      c.followUp ? h("button.banner.warn", { style: "text-align:left;cursor:pointer;display:flex;gap:.5rem;align-items:center", onclick: () => chrome.tabs.create({ url: "ui/dashboard.html#followup" }) },
+          h("div.tile.grow", k === "new" ? { title: "Found by the latest run, not opened yet" } : {}, h("div.mono" + (tone ? "." + tone : ""), { style: "font-size:20px;font-weight:600" }, c[k]), h("div.sub", label)))),
+      c.followUp ? h("button.banner.warn", { style: "text-align:left;cursor:pointer;display:flex;gap:.5rem;align-items:center", onclick: () => send({ type: "openDashboard", view: "#followup" }).then(() => window.close()) },
         icon("bell", 14), `${c.followUp} application${c.followUp > 1 ? "s" : ""} to follow up`) : "",
       fails.length && !running ? h("div.banner.warn", `${fails.length} source problem${fails.length > 1 ? "s" : ""} last run. See Runs in the dashboard.`) : "",
-      h("button.primary", { onclick: () => chrome.tabs.create({ url: "ui/dashboard.html" }) }, "Open dashboard", icon("arrow", 14)),
+      h("button.primary", { onclick: () => send({ type: "openDashboard" }).then(() => window.close()) }, "Open dashboard", icon("arrow", 14)),
       h("button.ghost", { style: "justify-content:center;height:2.375rem", title: "Fills the application form open in this tab, on any site", onclick: () => fillThisPage().catch((e) => toast(String(e.message || e))) }, icon("check", 14), "Fill this page")),
   );
   if (running) setTimeout(render, 2500);
