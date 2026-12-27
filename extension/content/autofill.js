@@ -3,13 +3,14 @@
 // form appears. It never submits; fields it isn't sure about are marked for review.
 (() => {
   // ---------- pure logic (tested in node) ----------
+  const AUTH = /authori[sz]ed to work|right to work|legally (able|permitted|eligible|entitled)|eligib\w* to work|work permit|work authori/;
   const RULES = [
     ["eeo_gender", /\bgender\b|\bsex\b|pronoun/],
     ["eeo_race", /\brace\b|ethnic|hispanic|latino/],
     ["eeo_veteran", /veteran|military/],
     ["eeo_disability", /disabilit/],
     ["sponsorship", /sponsor/],
-    ["authorized", /authori[sz]ed to work|right to work|legally (able|permitted|eligible|entitled)|eligib\w* to work|work permit|work authori/],
+    ["authorized", AUTH],
     ["relocate", /relocat/],
     ["heard_from", /hear about|how did you (find|learn)|referr?al source|source of (this )?application/],
     ["linkedin", /linkedin/],
@@ -40,6 +41,12 @@
     if (attrs.autocomplete && AUTOCOMPLETE[attrs.autocomplete]) return AUTOCOMPLETE[attrs.autocomplete];
     const t = String(label || "").toLowerCase().replace(/[*:()?]/g, " ").replace(/\s+/g, " ").trim();
     if (!t || /\bpassword\b|\bif (it'?s |it is )?different\b/.test(t)) return null;
+    // the same words can ask opposite things: "can you work here without sponsorship?" / "do you need sponsorship to work here?"
+    const spons = t.search(/sponsor/), auth = t.search(AUTH);
+    if (spons >= 0) {
+      if (/without\b.{0,40}sponsor/.test(t)) return "authorized";
+      if (/\b(not|n't|no longer|never) (need|requir)\w*/.test(t) || (auth >= 0 && auth < spons)) return null;
+    }
     for (const [k, re] of RULES) if (re.test(t)) return k;
     return null;
   }

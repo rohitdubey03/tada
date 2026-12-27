@@ -90,3 +90,11 @@ test("several different yes options are the person's choice, and a lone star is 
   assert.equal(firstLine("How many years of SQL?*\nhelp text"), "How many years of SQL?*");
   assert.equal(firstLine("*"), "");
 });
+test("work rights and sponsorship in one question", () => {
+  assert.equal(classify("Do you have the right to work in the UK without requiring sponsorship?"), "authorized");
+  assert.equal(classify("Can you work in Germany without the need for visa sponsorship?"), "authorized");
+  assert.equal(classify("Will you require sponsorship to obtain work authorization in the US?"), "sponsorship");
+  assert.equal(classify("Will you now, or in the future, require sponsorship to work in the UK?"), "sponsorship");
+  assert.equal(classify("Are you legally authorized to work in the US, or do you need sponsorship?"), null);   // yes to which?
+  assert.equal(classify("I confirm I do not require sponsorship"), null);
+});
