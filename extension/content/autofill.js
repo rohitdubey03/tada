@@ -26,7 +26,7 @@
     ["full_name", /^(full\s*)?name\b|^your name|legal name/],
     ["email", /e-?mail/],
     ["phone", /phone|mobile|cell|telephone/],
-    ["country", /^country\b|country of residence|which country/],
+    ["country", /^country\b|country of residence|(which|what) country/],
     ["city", /\bcity\b|location|where are you (based|located)|current address|town/],
     ["resume", /resume|cv\b|curriculum/],
     ["cover_letter", /cover letter/],
@@ -39,14 +39,16 @@
     if (attrs.type === "tel") return "phone";
     if (attrs.autocomplete && AUTOCOMPLETE[attrs.autocomplete]) return AUTOCOMPLETE[attrs.autocomplete];
     const t = String(label || "").toLowerCase().replace(/[*:()?]/g, " ").replace(/\s+/g, " ").trim();
-    if (!t) return null;
+    if (!t || /\bpassword\b|\bif (it'?s |it is )?different\b/.test(t)) return null;
     for (const [k, re] of RULES) if (re.test(t)) return k;
     return null;
   }
 
   // a long question that merely mentions a phone or a city is asking for something else
   const IDENTITY = new Set(["phone", "city", "email", "country", "website", "linkedin", "github", "full_name", "current_company", "current_title", "first_name", "last_name"]);
-  const essay = (key, tag, question) => (tag === "TEXTAREA" && IDENTITY.has(key) && question.length > 60 ? null : key);
+  // and "Yes" or "No" only answers a question that can be answered that way ("which document do you hold" can't)
+  const YES_NO = new Set(["authorized", "sponsorship", "relocate"]);
+  const essay = (key, tag, question) => ((tag === "TEXTAREA" && IDENTITY.has(key) && question.length > 60) || (YES_NO.has(key) && question && !/^\W*(do|does|are|is|am|will|would|can|could|have|has|if)\b/i.test(question)) ? null : key);
 
   const YES = "Yes", NO = "No";
   function answer(key, p, ctx = {}) {
@@ -64,7 +66,7 @@
       case "country": return p.country;
       case "linkedin": return p.linkedin;
       case "github": return p.github;
-      case "website": return p.website || p.linkedin;
+      case "website": return p.website;
       case "current_company": return p.currentCompany;
       case "current_title": return p.currentTitle;
       case "years": return p.years;
@@ -93,7 +95,19 @@
     return real.find((i) => opts[i].toLowerCase().includes(v) || (v.length > 3 && v.includes(opts[i].toLowerCase()))) ?? -1;
   }
 
-  globalThis.__jfFill = { classify, answer, chooseOption, essay };
+  // place lists read "Pune, Maharashtra, India": the city has to come first and the country has to be there
+  function chooseCity(options, value) {
+    const [city, ...rest] = String(value).toLowerCase().split(",").map((x) => x.trim()), country = rest.at(-1) || "";
+    return options.findIndex((o) => { const parts = String(o || "").toLowerCase().split(",").map((x) => x.trim()); return !!city && parts[0] === city && (!country || parts.includes(country)); });
+  }
+  // which upload boxes are for the resume: the ones that say so, or the only one there is
+  function resumeBoxes(labels) {
+    const all = labels.map((l, i) => [String(l || "").toLowerCase().replace(/_/g, " "), i]).filter(([l]) => !/cover|auto-?fill/.test(l));
+    const named = all.filter(([l]) => /resume|résumé|\bcv\b|curriculum/.test(l));
+    return (named.length ? named : labels.length === 1 ? all : []).map(([, i]) => i);
+  }
+
+  globalThis.__jfFill = { classify, answer, chooseOption, essay, chooseCity, resumeBoxes };
   if (typeof document === "undefined" || typeof chrome === "undefined" || !chrome.runtime?.id) return;
   // injected a second time from the popup: the page side is already running
   if (globalThis.__tadaPage) return;
@@ -149,21 +163,27 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // what a custom dropdown shows as chosen: its own text box is empty once an option is picked
   const comboShown = (el) => { let b = el.parentElement; for (let i = 0; b && i < 5; i++, b = b.parentElement) { const v = b.querySelector("[class*='single-value'], [class*='singleValue']"); if (v) return v.innerText.trim(); if (b.matches("fieldset, form")) break; } return el.value.trim(); };
-  // type into a custom dropdown and pick the option that matches; true only when it was really chosen
-  async function pickCombo(el, val) {
+  // open a custom dropdown and pick the option that matches; true only when it was really chosen
+  const press = (e) => { for (const t of ["mousedown", "mouseup", "click"]) e.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, view: window })); };
+  const typeIn = (el, v) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, v); el.dispatchEvent(new Event("input", { bubbles: true })); };
+  async function pickCombo(el, val, key) {
+    const city = key === "city", listOnly = el.readOnly || val === "__decline__";
     el.focus();
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, String(val));
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-    for (let i = 0; i < 8; i++) {
+    // yes/no and decline lists are short, and a typed "No" would hide "I am not authorized": open those without typing
+    if (listOnly || /^(yes|no)$/i.test(val)) { press(el); if (el.getAttribute("aria-expanded") !== "true") el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", keyCode: 40, bubbles: true })); }
+    else typeIn(el, city ? String(val).split(",")[0] : String(val));
+    for (let i = 0; i < (city ? 20 : 8); i++) {
       await sleep(150);
       const list = document.getElementById(el.getAttribute("aria-controls") || el.getAttribute("aria-owns") || "");
-      const opts = [...(list || document).querySelectorAll("[role=option]")].filter((o) => o.getBoundingClientRect().height > 0);
-      const at = chooseOption(opts.map((o) => o.innerText), val);
+      const opts = [...(list || document).querySelectorAll("[role=option]")].filter((o) => o.getBoundingClientRect().height > 0), texts = opts.map((o) => o.innerText);
+      const at = city ? chooseCity(texts, val) : chooseOption(texts, val);
       if (at < 0) continue;
-      for (const t of ["mousedown", "mouseup", "click"]) opts[at].dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true, view: window }));
-      await sleep(100);
+      press(opts[at]);
+      await sleep(150);
       return el.getAttribute("aria-expanded") !== "true" && !!comboShown(el);
     }
+    if (!listOnly) typeIn(el, "");
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true })); el.blur();
     return false;
   }
 
@@ -183,10 +203,12 @@
       out.push({ kind: "radio", el: radios[0], radios, box: box || radios[0], q, key: classify(q, {}), required: radios.some(required) || /\*/.test(head?.innerText || "") });
     }
     for (const el of document.querySelectorAll("input, select, textarea")) {
-      if (el.disabled || el.readOnly || ["hidden", "submit", "button", "checkbox", "radio", "image", "reset", "password"].includes(el.type) || !visible(el)) continue;
+      if (el.disabled || (el.readOnly && !isCombo(el)) || (el.type !== "file" && (el.getAttribute("aria-hidden") === "true" || (el.tabIndex < 0 && !isCombo(el)))) || ["hidden", "submit", "button", "checkbox", "radio", "image", "reset", "password"].includes(el.type) || !visible(el)) continue;
       const q = questionOf(el);
       out.push({ kind: el.type === "file" ? "file" : el.tagName === "SELECT" ? "select" : isCombo(el) ? "combo" : "text", el, box: el, q, key: essay(classify(labelOf(el), { type: el.type, autocomplete: el.autocomplete }), el.tagName, q), required: required(el) });
     }
+    const files = out.filter((f) => f.kind === "file"), cv = new Set(resumeBoxes(files.map((f) => labelOf(f.el))));
+    files.forEach((f, i) => { f.key = cv.has(i) ? "resume" : null; });
     return out;
   }
   const valueOf = (f) => (f.kind === "radio" ? (f.radios.some((r) => r.checked) ? optionText(f.radios.find((r) => r.checked)).trim() : "") : f.kind === "select" ? (f.el.selectedIndex > 0 && f.el.value ? f.el.options[f.el.selectedIndex].text.trim() : "") : f.kind === "combo" ? comboShown(f.el) : f.el.value.trim());
@@ -231,11 +253,14 @@
       } else if (f.kind === "select") {
         const i = chooseOption([...f.el.options].map((o) => o.text), val);
         if (i >= 0) { setValue(f.el, f.el.options[i].value); done(f); } else if (f.required) look(f);
-      } else if (val && val !== "__decline__") {
-        if (f.kind === "combo") (await pickCombo(f.el, val)) ? done(f) : look(f, true);
+      } else if (val && (f.kind === "combo" || val !== "__decline__")) {
+        if (f.kind === "combo") { if (await pickCombo(f.el, val, f.key)) done(f); else if (f.required) look(f); }
         else { setValue(f.el, String(val)); done(f); }
       } else if (f.required) look(f);
     }
+    // some forms wipe a value they didn't offer themselves: never leave an empty field marked as done
+    await sleep(700);
+    for (const f of all) if (f.kind !== "file" && f.box.dataset.tada === "ok" && f.el.isConnected && !valueOf(f)) { filled--; if (f.required) { review++; mark(f.box, "review"); } else { f.box.style.outline = ""; delete f.box.dataset.tada; } }
     for (const u of asked) u.put = valueOf(u);
     document.querySelector("[data-tada=review]")?.scrollIntoView({ block: "center", behavior: "smooth" });
     say(`Filled ${filled} field${filled === 1 ? "" : "s"}.${review ? ` ${review} need${review === 1 ? "s" : ""} you (yellow).` : ""} Check everything, then submit.`);

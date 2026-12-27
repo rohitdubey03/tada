@@ -29,7 +29,7 @@ test("sponsorship and work-permit answers depend on the job's country", () => {
   assert.equal(answer("authorized", P, {}), null);       // unknown country: left for the user
   assert.equal(answer("full_name", P), "Asha Rao");
   assert.equal(answer("city", P), "Visakhapatnam, India");
-  assert.equal(answer("website", P), "https://linkedin.com/in/x");
+  assert.equal(answer("website", { ...P, website: "https://x.example" }), "https://x.example");
 });
 
 test("option picking", () => {
@@ -44,4 +44,33 @@ test("option picking", () => {
 
 test("a long question that mentions a city or a phone isn't asking for yours", () => {
   assert.equal(essay("city", "TEXTAREA", "Tell us about a time you opened a new office location and what you would do differently"), null); assert.equal(essay("city", "INPUT", "Location (City)"), "city"); assert.equal(essay("city", "TEXTAREA", "City"), "city"); assert.equal(essay("notice", "TEXTAREA", "x".repeat(90)), "notice");
+});
+
+// found on live forms on 27 Dec 2026
+test("fields that only look like something tada knows are left alone", () => {
+  const { classify, essay, answer } = ctx.__jfFill;
+  assert.equal(classify("Legal Name (if different than above)"), null);
+  assert.equal(classify("Portfolio & Password*"), null);
+  assert.equal(classify("What country are you based in?"), "country");
+  assert.equal(classify("Passport Country"), null);
+  assert.equal(answer("website", { linkedin: "https://l" }), undefined);   // a LinkedIn link isn't a portfolio
+  // "No" is not an answer to "which document do you hold"
+  assert.equal(essay("authorized", "INPUT", "Please confirm the current right to work document you hold, eg. British passport"), null);
+  assert.equal(essay("authorized", "INPUT", "Do you have the right to work in the UK?"), "authorized");
+  assert.equal(essay("sponsorship", "TEXTAREA", "* Will you need sponsorship?"), "sponsorship");
+});
+test("the resume goes only into the resume box", () => {
+  const { resumeBoxes } = ctx.__jfFill;
+  assert.deepEqual([...resumeBoxes(["Attach resume", "Attach cover_letter", "Attach question_123"])], [0]);
+  assert.deepEqual([...resumeBoxes(["Autofill from resume", "Resume _systemfield_resume"])], [1]);
+  assert.deepEqual([...resumeBoxes([" ", "Resume _systemfield_resume"])], [1]);
+  assert.deepEqual([...resumeBoxes(["input_files_input_x"])], [0]);
+  assert.deepEqual([...resumeBoxes(["Cover letter"])], []);
+  assert.deepEqual([...resumeBoxes(["Photo", "Certificates"])], []);
+});
+test("a city dropdown is matched on city and country", () => {
+  const { chooseCity } = ctx.__jfFill;
+  assert.equal(chooseCity(["Pune, Maharashtra, India", "Pune, Bihar, India"], "Pune, India"), 0);
+  assert.equal(chooseCity(["Punes, France", "Pune, West Timor, Indonesia"], "Pune, India"), -1);
+  assert.equal(chooseCity(["Loading..."], "Pune, India"), -1);
 });
