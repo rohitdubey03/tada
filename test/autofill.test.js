@@ -82,3 +82,11 @@ test("country and city lists pick the real place", () => {
   assert.equal(chooseCity(["Pune, Maharashtra, IND", "Pune, Phungyar, Kamjong, Manipur, IND"], "Pune, India"), 0);
   assert.equal(chooseCity(["Berlin, Connecticut, USA", "Berlin, DEU"], "Berlin, Germany"), 1);
 });
+test("several different yes options are the person's choice, and a lone star is not a question", () => {
+  const { firstLine } = ctx.__jfFill;
+  assert.equal(chooseOption(["Yes, Highly Skilled Migrant Visa", "Yes, another visa", "No"], "Yes"), -1);
+  assert.equal(chooseOption(["Yes", "Yes, but I will need it later", "No"], "Yes"), 0);
+  assert.equal(firstLine("*\nDo you need sponsorship?\nYES\nNO"), "Do you need sponsorship?");
+  assert.equal(firstLine("How many years of SQL?*\nhelp text"), "How many years of SQL?*");
+  assert.equal(firstLine("*"), "");
+});

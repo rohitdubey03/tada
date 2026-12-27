@@ -91,7 +91,7 @@
     const v = String(value).trim().toLowerCase();
     const exact = real.find((i) => opts[i].toLowerCase() === v);
     if (exact != null) return exact;
-    if (v === "yes" || v === "no") return real.find((i) => new RegExp(`^${v}\\b`, "i").test(opts[i])) ?? -1;
+    if (v === "yes" || v === "no") { const hits = real.filter((i) => new RegExp(`^${v}\\b`, "i").test(opts[i])); return hits.length === 1 ? hits[0] : -1; }   // "Yes, visa A" or "Yes, visa B" is yours to pick
     // whole words only: "India" is not in "British Indian Ocean Territory"
     const has = (long, short) => new RegExp(`(^|[^\\p{L}\\p{N}])${short.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}\\p{N}])`, "u").test(long);
     return real.find((i) => opts[i].toLowerCase().startsWith(v) && has(opts[i].toLowerCase(), v)) ?? real.find((i) => has(opts[i].toLowerCase(), v) || (v.length > 3 && has(v, opts[i].toLowerCase()))) ?? -1;
@@ -110,7 +110,10 @@
     return (named.length ? named : labels.length === 1 ? all : []).map(([, i]) => i);
   }
 
-  globalThis.__jfFill = { classify, answer, chooseOption, essay, chooseCity, resumeBoxes };
+  // the first line that has words in it: some forms put the "*" on a line of its own
+  const firstLine = (t) => String(t || "").split("\n").map((x) => x.replace(/\s+/g, " ").trim()).find((x) => /\p{L}{2}/u.test(x)) || "";
+
+  globalThis.__jfFill = { classify, answer, chooseOption, essay, chooseCity, resumeBoxes, firstLine };
   if (typeof document === "undefined" || typeof chrome === "undefined" || !chrome.runtime?.id) return;
   // injected a second time from the popup: the page side is already running
   if (globalThis.__tadaPage) return;
@@ -160,7 +163,7 @@
     if (!bits.length) for (const id of (el.getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean)) { const n = document.getElementById(id); if (n) bits.push(n.innerText); }
     if (!bits.length && el.getAttribute("aria-label")) bits.push(el.getAttribute("aria-label"));
     if (!bits.length) { const box = el.closest("label, fieldset, .field, .application-question, [class*='field'], [class*='question'], li, .form-group, div"); const l = box?.matches("label") ? box : box?.querySelector("legend, label, .label, [class*='label'], h3, h4"); if (l) bits.push(l.innerText); }
-    return String(bits[0] || el.placeholder || "").split("\n")[0].replace(/\s+/g, " ").trim().slice(0, 400);
+    return (firstLine(bits[0]) || firstLine(el.placeholder)).slice(0, 400);
   };
   const isLeverPlace = (el) => el.name === "location" && /(^|\.)lever\.co$/.test(location.hostname);   // a text box that only keeps a place picked from its list
   const isCombo = (el) => el.getAttribute("role") === "combobox" || isLeverPlace(el);
@@ -206,9 +209,9 @@
       let box = radios[0].closest("fieldset, [role=radiogroup], [class*='question'], [class*='field'], div");
       while (box?.parentElement && box.parentElement !== document.body && !radios.every((r) => box.contains(r))) box = box.parentElement;
       const own = new Set(radios.map((r) => r.closest("label") || document.querySelector(`label[for="${CSS.escape(r.id)}"]`)));
-      const find = (b) => [...(b?.querySelectorAll("legend, label, [class*='label'], [class*='question-text'], h3, h4") || [])].find((l) => ![...own].some((o) => o && (o === l || o.contains(l) || l.contains(o))) && l.innerText.trim());
+      const find = (b) => [...(b?.querySelectorAll("legend, label, [class*='label'], [class*='question-text'], h3, h4") || [])].find((l) => ![...own].some((o) => o && (o === l || o.contains(l) || l.contains(o))) && firstLine(l.innerText));
       const by = document.getElementById(box?.getAttribute("aria-labelledby") || ""), head = by || find(box) || find(box?.parentElement);
-      const q = (head?.innerText || labelOf(radios[0])).split("\n")[0].replace(/\s+/g, " ").trim();
+      const q = firstLine(head?.innerText) || firstLine(labelOf(radios[0]));
       out.push({ kind: "radio", el: radios[0], radios, box: box || radios[0], q, key: classify(q, {}), required: radios.some(required) || /\*/.test(head?.innerText || "") });
     }
     for (const el of document.querySelectorAll("input, select, textarea")) {
