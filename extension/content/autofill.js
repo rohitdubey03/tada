@@ -168,6 +168,7 @@
   const typeIn = (el, v) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, v); el.dispatchEvent(new Event("input", { bubbles: true })); };
   async function pickCombo(el, val, key) {
     const city = key === "city", listOnly = el.readOnly || val === "__decline__";
+    const before = new Set(document.querySelectorAll("[role=option]"));   // another widget's list (the phone country picker keeps one in the page)
     el.focus();
     // yes/no and decline lists are short, and a typed "No" would hide "I am not authorized": open those without typing
     if (listOnly || /^(yes|no)$/i.test(val)) { press(el); if (el.getAttribute("aria-expanded") !== "true") el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", keyCode: 40, bubbles: true })); }
@@ -175,7 +176,7 @@
     for (let i = 0; i < (city ? 20 : 8); i++) {
       await sleep(150);
       const list = document.getElementById(el.getAttribute("aria-controls") || el.getAttribute("aria-owns") || "");
-      const opts = [...(list || document).querySelectorAll("[role=option]")].filter((o) => o.getBoundingClientRect().height > 0), texts = opts.map((o) => o.innerText);
+      const opts = [...(list || document).querySelectorAll("[role=option]")].filter((o) => (list || !before.has(o)) && o.getBoundingClientRect().height > 0), texts = opts.map((o) => o.innerText);
       const at = city ? chooseCity(texts, val) : chooseOption(texts, val);
       if (at < 0) continue;
       press(opts[at]);
