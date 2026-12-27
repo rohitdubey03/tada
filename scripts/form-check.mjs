@@ -18,7 +18,7 @@ await p.evaluate(async (urls) => { const { openDb } = await import("../src/store
   chrome.runtime.sendMessage({ type: "queueStart", keys: urls.map((_, i) => `k${i}`) }); }, urls);
 await p.waitForTimeout(1500);
 for (const [i, [kind, name, u]] of urls.entries()) {
-  const t = ctx.pages().find((x) => x !== p && !x.url().startsWith("about")) || ctx.pages().at(-1); await t.waitForTimeout(11000);
+  const t = ctx.pages().find((x) => /^http/.test(x.url())); if (!t) { console.log(`\n=== ${kind} ${name}: no form tab; tabs: ${ctx.pages().map((x) => x.url())}`); continue; } await t.waitForTimeout(11000);
   console.log(`\n=== ${kind} ${name} ${formUrl(u)}\n    now at ${t.url()}`);
   for (const f of t.frames()) { const r = await f.evaluate(() => [...document.querySelectorAll("input:not([type=hidden]),select,textarea")].filter((e) => e.type !== "submit" && (e.type === "file" || e.getBoundingClientRect().height > 0)).slice(0, 60).map((e) => { const l = (e.labels?.[0]?.innerText || e.getAttribute("aria-label") || e.placeholder || e.name || e.id || "").replace(/\s+/g, " ").slice(0, 80); const box = e.closest("[data-tada]"), sv = e.getAttribute("role") === "combobox" ? e.closest("[class*=control]")?.querySelector("[class*=single-value],[class*=singleValue]")?.innerText || "" : "";
     return `  ${(box?.dataset.tada || "-").padEnd(6)} ${(e.getAttribute("role") || e.type || e.tagName).slice(0, 9).padEnd(9)} ${l} => ${e.type === "radio" || e.type === "checkbox" ? (e.checked ? "ON" : "") : sv || String(e.value).slice(0, 40)}`; })).catch(() => []); if (r.length) console.log(`  frame ${f.url().slice(0, 70)}\n${r.join("\n")}`); }
