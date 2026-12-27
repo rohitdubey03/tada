@@ -42,6 +42,8 @@ const PATHS = {
   pause: ["M6 4h4v16H6zM14 4h4v16h-4z"],
   grid: ["M3 3h7v7H3zM14 3h7v7h-7zM14 14h7v7h-7zM3 14h7v7H3z"],
   star: ["M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"],
+  mark: ["m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"],
+  undo: ["M9 14 4 9l5-5", "M4 9h10.5a5.5 5.5 0 0 1 0 11H11"],
   bell: ["M10.268 21a2 2 0 0 0 3.464 0", "M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"],
 };
 export function icon(name, size) {
@@ -114,10 +116,10 @@ export const ago = (iso) => {
   const hrs = Math.round(m / 60); if (hrs < 36) return `${hrs} h ago`;
   return `${Math.round(hrs / 24)} days ago`;
 };
-export function toast(msg, bad) {
+export function toast(msg, bad, action) {
   document.querySelector(".toast")?.remove();
-  const t = h("div.toast" + (bad ? ".bad" : ""), { role: "status" }, msg);
-  document.body.append(t); setTimeout(() => t.remove(), 3800);
+  const t = h("div.toast" + (bad ? ".bad" : ""), { role: "status" }, msg, action ? h("button", { onclick: () => { t.remove(); action.run(); } }, action.label) : "");
+  document.body.append(t); setTimeout(() => t.remove(), action ? 7000 : 3800);
 }
 export const link = (href, text) => h("a.link", { href, target: "_blank", rel: "noopener noreferrer" }, text);
 export const SOURCE_LABEL = { linkedin: "LinkedIn", boards: "Company boards", workable: "Workable", remoterocketship: "Remote Rocketship", greenhouse: "Greenhouse", ashby: "Ashby", lever: "Lever",

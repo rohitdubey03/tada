@@ -66,6 +66,9 @@ async function render() {
 
   const queue = await d.getMeta("applyQueue"), now = currentItem(queue);
   const move = (result) => async () => { await send({ type: "queueNext", key: now.key, result }); window.close(); };
+  const [tab] = now ? [] : await chrome.tabs.query({ active: true, currentWindow: true });
+  const role = tab?.id && /^https?:/.test(tab.url || "https:") ? (await send({ type: "pageRole", tabId: tab.id, url: tab.url }).catch(() => null))?.role : null;
+  const pick = (status) => async () => { await send({ type: "decideRole", key: role.key, status }); render(); };
   tada.mood(running ? "searching" : "idle");
   if (wasRunning && !running && (run?.summary?.newJobs || 0) > 0) tada.mood("happy", 2400);
   wasRunning = running;
@@ -89,6 +92,8 @@ async function render() {
           h("div.tile.grow", k === "new" ? { title: "Found by the latest run, not opened yet" } : {}, h("div.mono" + (tone ? "." + tone : ""), { style: "font-size:20px;font-weight:600" }, c[k]), h("div.sub", label)))),
       now ? h("section.console", h("div.console-row", { style: "display:grid;gap:.5rem;padding:.75rem .875rem" }, h("div", h("div.lbl", `Applying ${queue.pos + 1} of ${queue.items.length}`), h("div.sub.trunc", `${now.title} · ${now.company}`)),
         h("div.row", { style: "gap:.375rem;flex-wrap:wrap" }, h("button.rec", { onclick: () => send({ type: "queueOpen" }).then(() => window.close()) }, "Open the form"), h("button.ghost", { onclick: move("applied") }, "I applied, next"), h("button.ghost", { onclick: move("skipped") }, "Skip")))) : "",
+      role && ["new", "clicked", "shortlisted", "skip"].includes(role.status) ? h("section.console", h("div.console-row", { style: "display:grid;gap:.5rem;padding:.75rem .875rem" }, h("div", h("div.lbl", { shortlisted: "Shortlisted", skip: "Hidden from your list" }[role.status] || "Interested in this one?"), h("div.sub.trunc", `${role.title} · ${role.company}`)),
+        h("div.row", { style: "gap:.375rem" }, ...(["shortlisted", "skip"].includes(role.status) ? [h("button.ghost", { onclick: pick("clicked") }, icon("undo"), "Undo")] : [h("button.rec", { title: "Alt+S on the job's page", onclick: pick("shortlisted") }, icon("mark", 13), "Shortlist"), h("button.ghost", { title: "Alt+X on the job's page", onclick: pick("skip") }, "Not for me")])))) : "",
       c.followUp ? h("button.banner.warn", { style: "text-align:left;cursor:pointer;display:flex;gap:.5rem;align-items:center", onclick: () => send({ type: "openDashboard", view: "#followup" }).then(() => window.close()) },
         icon("bell", 14), `${c.followUp} application${c.followUp > 1 ? "s" : ""} to follow up`) : "",
       fails.length && !running ? h("div.banner.warn", `${fails.length} source problem${fails.length > 1 ? "s" : ""} last run. See Runs in the dashboard.`) : "",

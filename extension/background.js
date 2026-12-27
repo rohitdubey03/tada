@@ -14,6 +14,7 @@ import { isWatched, followUpDue } from "./src/core/personal.js";
 import { refreshRegisters } from "./src/sync/registers.js";
 import { buildDigest, findChatId, sendTelegram } from "./src/sync/telegram.js";
 import { sendWhatsApp, normPhone } from "./src/sync/whatsapp.js";
+import { decide, canDecide, samePage } from "./src/core/triage.js";
 import { rescorePersonal, rescoreAll, repairSaved } from "./src/run/rescore.js";
 import { applyMails, undoMail, pollFeed } from "./src/sync/gmail.js";
 import { postedDays } from "./src/core/fresh.js";
@@ -297,6 +298,33 @@ async function onApplied(msg, tabId) {
   if (await sheets.isConnected()) sheets.sync(d).catch(() => {});
 }
 
+// ---- shortlist or pass while you're on the job's page: from the corner box, the popup or Alt+S / Alt+X ----
+async function pageRole(d, tab) {
+  if (!tab?.id) return null;
+  return (await tabJob(d, tab.id)) || (tab.url ? (await d.allJobs()).find((j) => samePage(tab.url, j.url)) || null : null);
+}
+async function decideRole(d, key, status) {
+  if (!["shortlisted", "skip", "clicked"].includes(status)) return null;
+  let changed = false;
+  const job = await d.updateJob(key, (j) => { const n = decide(j, status); changed = !!n; return n; });
+  if (changed && status !== "clicked" && (await getSettings(d)).learnLikes !== false) rescorePersonal(d).catch((e) => console.warn("rescore", e));
+  return job;
+}
+const pageCard = (j) => j && { key: j.key, title: j.title, company: j.company, score: j.score, status: j.status };
+chrome.commands?.onCommand.addListener(async (cmd, tab) => {
+  const status = { "shortlist-role": "shortlisted", "skip-role": "skip" }[cmd];
+  if (!status) return;
+  tab ||= (await chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0];
+  const d = await db(), role = await pageRole(d, tab), job = role && canDecide(role) ? await decideRole(d, role.key, status) : null;
+  if (!tab?.id) return;
+  if (job) chrome.tabs.sendMessage(tab.id, { type: "roleDecided", role: pageCard(job) }).catch(() => {});
+  // the icon answers on every site, also where tada has no box on the page
+  await chrome.action.setBadgeBackgroundColor({ tabId: tab.id, color: job ? "#22a06b" : "#8a8a8a" });
+  await chrome.action.setBadgeText({ tabId: tab.id, text: job ? (status === "skip" ? "pass" : "✓") : "?" });
+  await chrome.action.setTitle({ tabId: tab.id, title: job ? `${status === "skip" ? "Not for me" : "Shortlisted"}: ${job.title}` : role ? "You already applied to this one" : "This page isn't one of your tada roles" });
+  setTimeout(() => { chrome.action.setBadgeText({ tabId: tab.id, text: "" }).catch(() => {}); }, 4000);
+});
+
 // ---- the apply queue: one role after another in one tab, each submitted by you ----
 let queueStep = Promise.resolve();
 const inQueue = (fn) => (queueStep = queueStep.catch(() => {}).then(fn));
@@ -408,7 +436,7 @@ chrome.notifications.onButtonClicked.addListener(async (id) => {
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   (async () => {
     // content scripts may only report confirmations; everything else comes from the extension's own pages
-    if (_sender.tab && !_sender.url?.startsWith(chrome.runtime.getURL("")) && !["appliedDetected", "getFillData", "filledApplication", "landed", "mailSeen", "applyLink", "queueInfo", "queueNext", "queueStop", "findAnswers", "offerAnswers", "offeredAnswers", "saveAnswers"].includes(msg.type)) return { error: "not allowed" };
+    if (_sender.tab && !_sender.url?.startsWith(chrome.runtime.getURL("")) && !["appliedDetected", "getFillData", "filledApplication", "landed", "mailSeen", "applyLink", "queueInfo", "queueNext", "queueStop", "findAnswers", "offerAnswers", "offeredAnswers", "saveAnswers", "pageRole", "decideRole"].includes(msg.type)) return { error: "not allowed" };
     const own = !_sender.tab || !!_sender.url?.startsWith(chrome.runtime.getURL("")), d = await db();
     switch (msg.type) {
       case "applyLink": return await onApplyLink(msg, _sender);
@@ -430,6 +458,15 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         return { profile, resume: b64 ? { name: file.name, type: file.type, b64 } : null, jobCountry: job ? job.visaCountry || countryIn(job.location || "") : null, job: job ? { title: job.title, company: job.company } : null };
       }
       case "filledApplication": return { ok: true };
+      case "pageRole": {
+        const tab = own ? await chrome.tabs.get(msg.tabId).catch(() => null) : _sender.tab;
+        return { role: pageCard(await pageRole(d, tab && { id: tab.id, url: own ? msg.url || tab.url : _sender.tab.url })) };
+      }
+      case "decideRole": {
+        // a page may only decide on its own role
+        if (!own && (await pageRole(d, _sender.tab))?.key !== msg.key) return { error: "not allowed" };
+        return { role: pageCard(await decideRole(d, msg.key, msg.status)) };
+      }
       case "queueStart": { const q = await startQueue(d, msg.keys || [], Date.now()); if (q) await inQueue(() => openCurrent(d)); return { ok: !!q }; }
       case "queueOpen": await inQueue(async () => openCurrent(d, await queueTab())); return { ok: true };
       case "queueInfo": return { queue: await queueFor(d, _sender.tab?.id) };

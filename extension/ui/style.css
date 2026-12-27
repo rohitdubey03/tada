@@ -143,7 +143,7 @@ select.input.sm { padding-right: 1.75rem; }
 .search svg { position: absolute; left: .7rem; top: 50%; transform: translateY(-50%); width: 14px; height: 14px; color: rgb(var(--faint)); }
 .search .input { padding-left: 2rem; height: 2rem; font-size: 13px; }
 .roles { display: grid; }
-.role { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr) auto auto auto 6.5rem 2rem 1.25rem; align-items: center; gap: .875rem; padding: .7rem .875rem; cursor: pointer; box-shadow: inset 0 1px 0 rgb(var(--hair) / .06); transition: background .12s; }
+.role { display: grid; grid-template-columns: 2.5rem minmax(0, 1fr) auto auto auto 6.75rem 2rem 1.25rem; align-items: center; gap: .875rem; padding: .7rem .875rem; cursor: pointer; box-shadow: inset 0 1px 0 rgb(var(--hair) / .06); transition: background .12s; }
 .role:first-child { box-shadow: none; }
 .run-head { display: flex; align-items: baseline; gap: .5rem; padding: .875rem .875rem .5rem; box-shadow: inset 0 1px 0 rgb(var(--hair) / .06); }
 .run-head:first-child { box-shadow: none; }
@@ -226,7 +226,6 @@ select.pill.faint { color: rgb(var(--muted)); }
 .tada[data-mood=alert] .pupil { transform: scale(1.25); }
 
 .role.focus { box-shadow: inset 3px 0 0 rgb(var(--amber)); background: rgb(var(--fg) / .035); }
-.star { width: 2rem; height: 2rem; }
 .star.on { color: rgb(var(--amber)); }
 .star.on svg { fill: rgb(var(--amber)); }
 .keys { display: flex; flex-wrap: wrap; gap: .25rem .875rem; justify-content: center; padding: .25rem 0 1rem; font-size: 12px; color: rgb(var(--faint)); }
@@ -275,3 +274,29 @@ select.pill.faint { color: rgb(var(--muted)); }
 @media (max-width: 640px) { .hdr.top { flex-wrap: wrap; } .hdr.top > .seg { order: 9; flex: 1 1 100%; } .hdr.top > .seg > button { flex: 1; } }
 
 .fold { box-shadow: inset 0 1px 0 rgb(var(--hair) / .07); } .fold > summary { padding: .625rem .75rem; cursor: pointer; }
+
+/* quick decisions */
+.toast button { margin-left: .75rem; padding: 0; font-weight: 650; text-decoration: underline; text-underline-offset: 2px; color: inherit; }
+.docked .toast { bottom: 5rem; }
+.pickit { justify-content: center; }
+.role .pickit { width: 100%; padding: 0 .5rem; font-size: 12px; height: 1.75rem; }
+.role .pickit:hover { background: rgb(var(--amber) / .18); color: rgb(var(--amber)); }
+.role .pass { width: 2rem; height: 2rem; color: rgb(var(--faint)); }
+.role .pass:hover { color: rgb(var(--ember)); }
+.dock { position: fixed; left: 50%; bottom: 1.25rem; transform: translateX(-50%); z-index: 30; display: flex; align-items: center; gap: .625rem; padding: .5rem .5rem .5rem 1rem; border-radius: 999px; white-space: nowrap;
+  background: rgb(var(--raised)); box-shadow: inset 0 0 0 1px rgb(var(--hair) / .1), 0 14px 40px -12px rgb(0 0 0 / .55); }
+.dock > svg { color: rgb(var(--amber)); fill: rgb(var(--amber)); width: 15px; height: 15px; }
+.docked main { padding-bottom: 5rem; }
+.rv-box { max-width: 760px; width: 100%; margin: 0 auto; }
+.rv-top { display: flex; align-items: center; gap: .75rem; padding: .75rem 1rem; }
+.rv { display: grid; gap: 1rem; padding: .75rem 1.25rem 1.25rem; min-height: 20rem; align-content: start; }
+.rv .who { gap: .875rem; }
+.rv-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem; }
+.rv-cols > .col { align-content: start; }
+.rv-acts { position: sticky; bottom: 0; display: grid; grid-template-columns: 1fr 1fr 1fr 1.3fr; gap: .5rem; padding: .75rem 1rem; background: rgb(var(--surface)); box-shadow: inset 0 1px 0 rgb(var(--hair) / .08); border-radius: 0 0 18px 18px; }
+.rv-btn { display: flex; align-items: center; justify-content: center; gap: .5rem; height: 2.75rem; border-radius: 14px; font-weight: 560; background: rgb(var(--fg) / .07); white-space: nowrap; }
+.rv-btn:hover { background: rgb(var(--fg) / .12); }
+.rv-btn.yes { background: rgb(var(--signal)); color: rgb(var(--signal-ink)); }
+.rv-btn.yes .kbd { background: rgb(var(--signal-ink) / .14); color: inherit; box-shadow: none; }
+.rv-btn svg { width: 16px; height: 16px; }
+@media (max-width: 760px) { .rv-cols { grid-template-columns: 1fr; } .rv-acts { grid-template-columns: 1fr 1fr; } .rv-btn .kbd { display: none; } }

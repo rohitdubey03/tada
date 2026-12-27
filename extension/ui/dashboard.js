@@ -17,6 +17,7 @@ import * as XLSX from "../vendor/xlsx.mjs";
 import { startTour } from "./tour.js";
 import { needsWelcome } from "../src/core/welcome.js";
 import { prepare, currentItem } from "../src/core/applyqueue.js";
+import { undecided, canDecide, snapshot, restore, steady } from "../src/core/triage.js";
 import { isFresh, nextVisit, postedAgo, runGroups } from "../src/core/fresh.js";
 import { hideClosed, hideOff } from "../src/core/closed.js";
 import { loadVisaList, visaRolesFor, filterVisa, visaScope, saveVisaRole, sponsorOf, COUNTRIES, FAMILIES } from "../src/core/visalist.js";
@@ -87,9 +88,51 @@ const LIKED = new Set(["shortlisted", "applied", "assessment", "interview", "off
 async function setStatus(j, status) {
   const was = j.status;
   Object.assign(j, withHistory(j, status), { appliedAuto: false });
-  await saveJob(j, "status", "statusAt", "history", "appliedAuto"); renderList();
+  hold(); renderList();
+  await saveJob(j, "status", "statusAt", "history", "appliedAuto");
   // roles you shortlist or apply to teach tada what you like
-  if (!j.demo && settings.learnLikes !== false && LIKED.has(was) !== LIKED.has(status)) { await rescorePersonal(d); await load(); renderList(); }
+  if (!j.demo && settings.learnLikes !== false && LIKED.has(was) !== LIKED.has(status)) learnSoon();
+}
+// rows stay where they are while you go through them; the new order comes with the next view, sort or visit
+const hold = () => { state.order ||= (listEl?.list || []).map((j) => j.key); state.heldAt = Date.now(); };
+// learn from a batch of picks once you pause, not after each one
+let learnTimer, learnAgain = false, learning = false;
+function learnSoon() {
+  clearTimeout(learnTimer);
+  learnTimer = setTimeout(async () => {
+    if (learning) { learnAgain = true; return; }
+    learning = true;
+    try { do { learnAgain = false; await rescorePersonal(d); await load(); } while (learnAgain); } catch (e) { console.warn("learn", e); } finally { learning = false; }
+    if (state.tab === "roles" && !document.activeElement?.matches("textarea,input,select")) renderList();
+  }, 1500);
+}
+
+// ---- quick decisions, each with an undo ----
+const DONE = { shortlisted: "Shortlisted", skip: "Hidden", applied: "Marked applied" };
+let undos = [];
+async function decideAll(list, status) {
+  const picked = list.filter((j) => j.status !== status);
+  if (!picked.length) return;
+  const step = picked.map((j) => ({ key: j.key, was: snapshot(j) })), entry = { step, status };
+  undos = [...undos, entry].slice(-50);
+  const label = DONE[status] || `Set to ${status}`;
+  if (!state.review) toast(picked.length > 1 ? `${label} ${picked.length} roles` : `${label}: ${picked[0].title}`, false, { label: "Undo", run: () => undo(entry) });
+  await Promise.all(picked.map((j) => setStatus(j, status)));
+}
+const decideOne = (j, status) => decideAll([j], status);
+async function undo(entry = undos.at(-1)) {
+  if (!entry || !undos.includes(entry)) return;
+  undos = undos.filter((e) => e !== entry); hold();
+  for (const { key, was } of entry.step) {
+    const j = jobs.find((x) => x.key === key), back = restore(j, was, entry.status);
+    if (!back) continue;
+    Object.assign(j, back);
+    await saveJob(j, "status", "statusAt", "history", "appliedAuto");
+    if (state.review?.done[key]) { delete state.review.done[key]; state.review.at = Math.max(0, state.review.keys.indexOf(key)); }
+  }
+  document.querySelector(".toast")?.remove();
+  if (settings.learnLikes !== false) learnSoon();
+  renderList();
 }
 async function followedUp(j) {
   j.followedUpAt = new Date().toISOString(); await saveJob(j, "followedUpAt");
@@ -122,7 +165,7 @@ async function toggleWatch(j) {
 
 function statusPill(j) {
   const sel = h("select.pill" + (STATUS_TONE[j.status] ? "." + STATUS_TONE[j.status] : ""), { "aria-label": "Status", onclick: (e) => e.stopPropagation(),
-    onchange: (e) => { e.target.blur(); setStatus(j, e.target.value); } },
+    onchange: (e) => { e.target.blur(); decideOne(j, e.target.value); } },
     ...STATUSES.map((s) => h("option", { value: s, selected: s === j.status }, s)));
   return sel;
 }
@@ -151,18 +194,21 @@ function visaBlock(j) {
     pay ? h("div.sub.faint", `${pay.year} limits, checked ${CHECKED}${pay.stale ? "; newer ones may apply" : ""}. Guidance, not legal advice. `, link(pay.source, "Official page")) : "");
 }
 
+const whyList = (j) => h("div.why", ...(j.breakdown || []).map((b) => h("div.row", { style: "align-items:flex-start" },
+        h("span.pt" + (b.points > 0 ? ".ok" : b.points < 0 ? ".bad" : ".faint"), (b.points > 0 ? "+" : "") + b.points),
+        h("div.grow", h("div", { style: "font-size:13px" }, b.signal, b.source === "register" ? h("span.chip.mint", { style: "margin-left:.375rem;height:1.125rem", title: "From an official visa-sponsor register. It shows the company has sponsored or may sponsor visas, not that this role will." }, "official register")
+          : b.personal ? h("span.chip.amber", { style: "margin-left:.375rem;height:1.125rem", title: "From your watchlist or past applications" }, "yours") : ""), b.evidence ? h("div.quote", b.evidence) : ""))));
 function detail(j) {
   const a = j.analysis || {};
   const notes = h("textarea.input", { rows: 3, value: drafts.get(j.key) ?? j.notes ?? "", oninput: (e) => drafts.set(j.key, e.target.value), placeholder: "Notes. These sync to the Google Sheet." });
   return h("div.detail",
     h("div.col",
       h("div.lbl", "Why it scored ", h("span.mono", String(j.score))),
-      h("div.why", ...(j.breakdown || []).map((b) => h("div.row", { style: "align-items:flex-start" },
-        h("span.pt" + (b.points > 0 ? ".ok" : b.points < 0 ? ".bad" : ".faint"), (b.points > 0 ? "+" : "") + b.points),
-        h("div.grow", h("div", { style: "font-size:13px" }, b.signal, b.source === "register" ? h("span.chip.mint", { style: "margin-left:.375rem;height:1.125rem", title: "From an official visa-sponsor register. It shows the company has sponsored or may sponsor visas, not that this role will." }, "official register")
-          : b.personal ? h("span.chip.amber", { style: "margin-left:.375rem;height:1.125rem", title: "From your watchlist or past applications" }, "yours") : ""), b.evidence ? h("div.quote", b.evidence) : "")))),
+      whyList(j),
       j.hardFail?.length ? h("div.banner.err", "Flagged: " + j.hardFail.join(", ")) : ""),
     h("div.col",
+      h("div.row", { style: "flex-wrap:wrap" }, h("span.sub", "Status"), h("div", { style: "width:8rem" }, statusPill(j)), h("div.grow"),
+        h("button.ghost.star" + (isWatched(j, settings.watchlist) ? ".on" : ""), { title: `Get a notification when ${j.company} posts a matching role`, onclick: () => toggleWatch(j) }, icon("star", 14), isWatched(j, settings.watchlist) ? "Watching this company" : "Watch this company")),
       j.closedAt ? h("div.banner.err", `This role was taken down (noticed ${ago(j.closedAt)}).${["applied", "assessment", "interview"].includes(j.status) ? " That's common once a company has enough applicants, and doesn't mean you're out." : ""}`) : "",
       followUpDue(j, Date.now(), fuDays()) != null ? h("div.banner.warn", { style: "display:flex;align-items:center;gap:.5rem" }, icon("bell", 14),
         h("span.grow", `Applied ${followUpDue(j, Date.now(), fuDays())} days ago with no update. A short follow-up to the recruiter often gets a reply.`),
@@ -226,6 +272,8 @@ function roleRow(j) {
       h("div.row", isFresh(j, runs) ? h("span.fresh", { title: "Found by the latest run, not opened yet" }) : "", h("a.t.trunc", { href: j.url, "data-open": j.key, title: /linkedin\.com$/.test(hostOf(j.url)) && j.apply !== "easy" && settings.skipLinkedin !== false ? "Opens the employer's page, by way of LinkedIn (marks it opened)" : `Opens ${hostOf(j.url)} (marks it opened)`, onclick: (e) => { e.stopPropagation(); if (byBrowser(e)) return; e.preventDefault(); openRole(j); } }, j.title),
         j.closedAt ? h("span.chip.ember", { title: `No longer listed. tada noticed ${ago(j.closedAt)}.` }, "closed") : "",
         j.hardFail?.length ? h("span.chip.ember", "flagged") : "",
+        j.status === "clicked" ? h("span.chip.faint", { title: "You've opened this one" }, "opened") : "",
+        isWatched(j, settings.watchlist) ? h("span.chip.amber", { title: "On your watchlist" }, icon("star", 11), "watching") : "",
         visaChip(j),
         j.apply === "easy" && /linkedin\.com/.test(j.url || "") ? h("span.chip.faint", { title: "You apply on LinkedIn itself" }, "Easy Apply") : "",
         followUpDue(j, Date.now(), fuDays()) != null ? h("span.chip.amber", { title: "Applied a while ago with no update" }, icon("bell", 11), `follow up · ${followUpDue(j, Date.now(), fuDays())}d`) : ""),
@@ -233,9 +281,8 @@ function roleRow(j) {
     fitChip(j),
     h("span.chip.faint.hide-sm", MODE_LABEL[j.analysis?.workMode] || ""),
     h("span.mono.muted.hide-sm", j.analysis?.salary?.text || ""),
-    statusPill(j),
-    h("button.icon-btn.star" + (isWatched(j, settings.watchlist) ? ".on" : ""), { title: isWatched(j, settings.watchlist) ? `Stop watching ${j.company}` : `Watch ${j.company}: get notified when they post a matching role`,
-      "aria-label": "Watch company", onclick: (e) => { e.stopPropagation(); toggleWatch(j); } }, icon("star", 15)),
+    undecided(j) ? h("button.ghost.pickit", { title: "Shortlist (s)", onclick: (e) => { e.stopPropagation(); decideOne(j, "shortlisted"); } }, icon("mark", 13), "Shortlist") : statusPill(j),
+    undecided(j) || j.status === "shortlisted" ? h("button.icon-btn.pass", { title: "Not for me: hides it (x)", "aria-label": "Not for me", onclick: (e) => { e.stopPropagation(); decideOne(j, "skip"); } }, icon("x", 15)) : h("span"),
     icon("chev"));
   return isOpen ? [row, detail(j)] : [row];
 }
@@ -245,16 +292,76 @@ const when = (iso, dayOnly) => {
   const t = new Date(iso), n = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(t).setHours(0, 0, 0, 0)) / 864e5);
   return [n === 0 ? "today" : n === 1 ? "yesterday" : t.toLocaleDateString([], { day: "numeric", month: "short" }), dayOnly ? "" : t.toLocaleTimeString([], { timeStyle: "short" })].filter(Boolean).join(", ");
 };
-let listEl, countEl;
+let listEl, countEl, actEl;
 function renderList() {
-  const list = sortJobs(filterJobs(jobs, { ...state.filters, lastVisit, runs, resumeSkills, followUpDays: fuDays(), now: Date.now(), watchlist: settings.watchlist || [] }), state.sort, resumeSkills);
+  if (state.review) { drawReview(); return; }
+  const list = steady(sortJobs(filterJobs(jobs, { ...state.filters, lastVisit, runs, resumeSkills, followUpDays: fuDays(), now: Date.now(), watchlist: settings.watchlist || [] }), state.sort, resumeSkills), ["score", "fit"].includes(state.sort) ? state.order : null);
+  const wait = list.filter(undecided);
   const shut = state.filters.closed || state.filters.showHidden ? 0 : jobs.filter(hideClosed).length;
   const off = state.filters.offTarget || state.filters.showHidden ? 0 : jobs.filter((j) => hideOff(j) && !hideClosed(j)).length;
-  countEl.replaceChildren(`${list.length} of ${jobs.length} roles`, ...(off ? [" · ", h("button.link", { title: "Saved earlier, but they don't fit your keywords or locations any more", onclick: () => { state.view = null; state.filters = { offTarget: true, showFlagged: true }; render(); } }, `${off} outside your search, hidden`)] : []), ...(shut ? [" · ", h("button.link", { onclick: () => { state.view = null; state.filters = { closed: true, showFlagged: true, showHidden: true }; render(); } }, `${shut} closed, hidden`)] : []));
+  countEl.replaceChildren(`${list.length} of ${jobs.length} roles`, ...(wait.length > 1 && wait.length <= 30 ? [" · ", h("button.link", { title: "Everything shown here that you haven't decided on", onclick: () => decideAll(wait, "shortlisted") }, `Shortlist all ${wait.length}`)] : []), ...(off ? [" · ", h("button.link", { title: "Saved earlier, but they don't fit your keywords or locations any more", onclick: () => { state.view = null; state.filters = { offTarget: true, showFlagged: true }; render(); } }, `${off} outside your search, hidden`)] : []), ...(shut ? [" · ", h("button.link", { onclick: () => { state.view = null; state.filters = { closed: true, showFlagged: true, showHidden: true }; render(); } }, `${shut} closed, hidden`)] : []));
   listEl.replaceChildren(...(list.length ? state.sort === "found" ? runGroups(list, runs).flatMap((g) => [h("div.run-head", h("span.lbl", g.latest ? (g.run.status === "running" ? "This run" : "Latest run") : g.run ? "Earlier run" : "Found earlier"), h("span.sub.grow", when(g.at, !g.run)), h("span.sub", `${g.jobs.length} role${g.jobs.length === 1 ? "" : "s"}`)), ...g.jobs.flatMap(roleRow)]) : list.flatMap(roleRow)
     : [h("div.empty", mascot(jobs.length ? "idle" : wasRunning ? "searching" : "sleepy", 84), h("div.lbl", state.filters.latestRun && runs[0] ? (runs[0].status === "running" ? "Nothing new from this run yet" : "The latest run found nothing new that fits") : jobs.length ? "Nothing matches these filters" : "No roles yet"),
         h("div.sub", state.filters.latestRun && runs[0] ? `It started ${when(runs[0].startedAt)}. Older roles are under the other views.` : jobs.length ? "Try Everything, or lower the minimum score." : wasRunning ? "Searching. Roles appear here as they’re found." : settings.schedule?.paused ? "Click Run to search." : `Click Run, or wait for the next run (${(settings.schedule?.times || DEFAULT_SETTINGS.schedule.times).join(", ")}).`))]));
   listEl.list = list;
+  actEl?.replaceChildren(...(wait.length ? [h("button.rec", { title: "One role at a time: arrow keys to shortlist or pass", onclick: startReview }, `Review ${wait.length}`)] : []));
+  dock();
+}
+
+// ---- your shortlist, always one click away from applying ----
+function dock() {
+  document.querySelector(".dock")?.remove();
+  const n = state.tab === "roles" && !state.review && !state.picking && !currentItem(queue) ? plan().rows.length : 0;
+  document.body.classList.toggle("docked", n > 0);
+  if (!n) return;
+  document.body.append(h("div.dock", icon("mark", 15), h("span.lbl", `${n} shortlisted`),
+    state.view === "Shortlisted" ? "" : h("button.ghost", { onclick: () => { state.view = "Shortlisted"; state.filters = savedView("Shortlisted"); render(); scrollTo(0, 0); } }, "View"),
+    h("button.rec", { title: "Opens them one by one with the form filled", onclick: openPicker }, "Apply")));
+}
+const openPicker = () => { state.review = null; state.picking = true; render(); scrollTo(0, 0); };
+
+// ---- review: one role at a time, shortlist or pass, on to the next ----
+function startReview() {
+  const keys = (listEl.list || []).filter(undecided).map((j) => j.key);
+  if (!keys.length) return;
+  state.review = { keys, at: 0, done: {} };
+  render(); scrollTo(0, 0);
+}
+function endReview() { state.review = null; state.order = null; render(); }
+const reviewing = () => { const v = state.review; return v && jobs.find((j) => j.key === v.keys[v.at]); };
+async function reviewPick(status) {
+  const v = state.review, j = reviewing();
+  if (!j) return;
+  v.done[j.key] = status || "later"; v.at++;
+  // roles that closed or were decided elsewhere in the meantime
+  while (v.at < v.keys.length && !undecided(jobs.find((x) => x.key === v.keys[v.at]))) v.at++;
+  if (status) await decideOne(j, status); else renderList();
+}
+function reviewBack() {
+  const v = state.review, last = v.keys[v.at - 1];
+  if (!last) return;
+  if (v.done[last] === "later" || !undos.at(-1)?.step.some((x) => x.key === last)) { delete v.done[last]; v.at--; renderList(); } else undo();
+}
+let reviewEl;
+function drawReview() {
+  if (!reviewEl) return;
+  const v = state.review, j = reviewing(), n = (s) => Object.values(v.done).filter((x) => x === s).length, ready = plan().rows.length;
+  dock();
+  const top = h("div.rv-top", h("div.bar.grow", h("i", { style: `width:${Math.round((v.at / v.keys.length) * 100)}%` })), h("span.mono.muted", `${Math.min(v.at + 1, v.keys.length)}/${v.keys.length}`), h("button.ghost", { onclick: endReview }, "Back to the list"));
+  if (!j) {
+    reviewEl.replaceChildren(top, h("div.empty", mascot("happy", 84), h("div.h-sec", "That's all of them"), h("div.sub", [`${n("shortlisted")} shortlisted`, `${n("skip")} passed`, n("later") ? `${n("later")} left for later` : ""].filter(Boolean).join(" · ")),
+      h("div.row", { style: "margin-top:.5rem" }, ready ? h("button.rec", { onclick: openPicker }, `Apply to ${ready} shortlisted`) : "", h("button.ghost", { onclick: endReview }, "Back to the list"))));
+    return;
+  }
+  const a = j.analysis || {}, fit = fitFor(j, resumeSkills);
+  const facts = [[MODE_LABEL[a.workMode], a.workMode === "remote_eligible" || a.workMode === "visa_or_relocation" ? ".mint" : ".faint"], [a.salary?.text, ".faint"], [a.years != null ? `${a.years}+ years` : "", ".faint"], [(a.languages || []).join(", "), ".amber"], [fit ? `${fit.pct}% fit` : "", fit ? fitTone(fit.pct) : ""], [a.sponsorship === "refused" ? SPONS_LABEL.refused : "", ".ember"], [j.apply === "easy" ? "Easy Apply" : "", ".faint"], [j.hardFail?.length ? `Flagged: ${j.hardFail.join(", ")}` : "", ".ember"]].filter(([t]) => t);
+  const act = (cls, key, text, run, ic) => h("button.rv-btn" + cls, { onclick: run }, ic ? icon(ic, 16) : "", text, h("span.kbd", key));
+  reviewEl.replaceChildren(top, h("div.rv", { "data-key": j.key },
+    h("div.who", h("span.score." + scoreTone(j.score), String(j.score)), companyLogo(j.company), h("div", { style: "min-width:0" }, h("div.h-sec", j.title), h("div.sub", [j.company, j.location, postedAgo(j.postedDate)].filter(Boolean).join(" · ")))),
+    h("div.row", { style: "flex-wrap:wrap;gap:.375rem" }, ...facts.map(([t, tone]) => h("span.chip" + tone, t)), visaChip(j)),
+    h("div.rv-cols", h("div.col", h("div.lbl", "Why it's here"), whyList(j)), h("div.col", fitBlock(j), visaBlock(j)))),
+    h("div.rv-acts", act("", "←", "Not for me", () => reviewPick("skip"), "x"), act("", "↓", "Later", () => reviewPick(null)), act("", "O", "Read the ad", () => openRole(j), "ext"), act(".yes", "→", "Shortlist", () => reviewPick("shortlisted"), "mark")),
+    h("div.keys", h("button.link", { disabled: !v.at, onclick: reviewBack }, "Go back one (Z)")));
 }
 
 // ---- apply queue: pick from your shortlist, then one form after another ----
@@ -373,7 +480,7 @@ function onboarding() {
     ["profile", "Check the search profile: roles, locations, salary", "settings.html#profiles"],
     ["resume", "Add your resume to see how well each role fits", "settings.html#resume"],
     ["tracker", "Upload your application tracker so tada learns what gets replies", "settings.html#applied"],
-    ["watch", "Star a company you'd love to work at (the star on any role)", null],
+    ["watch", "Watch a company you'd love to work at (open any role to find the button)", null],
     ["run", "Finish your first run", null],
   ];
   if (setup.dismissed || steps.every(([k]) => setup[k])) return "";
@@ -385,7 +492,7 @@ function onboarding() {
       h("span.tick", setup[k] ? icon("check") : ""), href && !setup[k] ? h("a.link", { href }, t) : h("span.t", t)))));
 }
 
-const KEYS = [["j", "k", "move"], ["enter", "details"], ["o", "open"], ["s", "shortlist"], ["a", "applied"], ["x", "skip"], ["f", "followed up"], ["w", "watch company"], ["l", "more like this"], ["/", "search"]];
+const KEYS = [["j", "k", "move"], ["enter", "details"], ["o", "open"], ["s", "shortlist"], ["a", "applied"], ["x", "not for me"], ["z", "undo"], ["f", "followed up"], ["w", "watch company"], ["l", "more like this"], ["/", "search"]];
 function keyHints() {
   return h("div.keys", ...KEYS.map((k) => h("span", ...k.slice(0, -1).map((x) => h("span.kbd", x)), k.at(-1))), h("button.link", { onclick: tour }, "Show me around"));
 }
@@ -406,9 +513,9 @@ async function tour() {
   startTour([
     { target: row, title: "This is a match", text: "The number is how well it fits you. Click the role to see how it was worked out.", done: () => state.open.has(key) },
     { target: () => document.querySelector(".detail .why"), title: "Every point has a reason", text: "Title, visa, remote, salary: each line shows the words in the job ad it came from. Don't agree? Change the points in Settings.", enter: () => { if (!state.open.has(key)) { state.open.add(key); renderList(); } } },
-    { target: inRow("select.pill"), title: "Shortlist the ones you like", text: "Set this one to Shortlisted. tada learns from it and ranks similar roles higher.", done: () => job().status !== status0, enter: () => { state.open.delete(key); renderList(); } },
-    { target: inRow(".star"), title: "Love the company?", text: "Star it, and you'll get a notification the moment it posts a role that suits you.", done: () => state.demoStar || isWatched(job(), settings.watchlist) !== watched0 },
-    { target: inRow("a.t"), title: "Applying is quicker", text: "Click a title to open the listing. On most application forms a “Fill with tada” button types your details for you. You check it and submit; tada marks it applied." },
+    { target: inRow(".pickit, select.pill"), title: "Shortlist the ones you like", text: "One click. tada learns from it and ranks similar roles higher. The × next to it hides a role you don't want.", done: () => job().status !== status0, enter: () => { state.open.delete(key); renderList(); } },
+    { target: () => document.querySelector(".detail .star"), enter: () => { if (!state.open.has(key)) { state.open.add(key); renderList(); } }, title: "Love the company?", text: "Watch it, and you'll get a notification the moment it posts a role that suits you.", done: () => state.demoStar || isWatched(job(), settings.watchlist) !== watched0 },
+    { target: inRow("a.t"), enter: () => { state.open.delete(key); renderList(); }, title: "Applying is quicker", text: "Click a title to open the listing. On most application forms a “Fill with tada” button types your details for you. You check it and submit; tada marks it applied." },
     { target: () => document.querySelector("header .seg button:last-child"), title: "It keeps looking for you", text: `${settings.schedule?.paused ? "Turn the schedule on in Settings and tada searches by itself" : `tada searches by itself at ${times.join(" and ")} while Chrome is open`}. Runs shows what each search did. Roles that get taken down are hidden, so your list stays live. Tip: pin tada from Chrome's puzzle-piece menu.` },
   ], async (finished) => {
     if (demo) { demo = null; state.open.clear(); await load(); await render(); }
@@ -417,20 +524,28 @@ async function tour() {
 }
 document.addEventListener("keydown", (e) => {
   if (state.tab !== "roles" || e.metaKey || e.ctrlKey || e.altKey || e.target.closest("input,select,textarea") || document.querySelector(".drawer.open")) return;
+  if (state.review) {
+    if (e.target.closest("button") && e.key === "Enter") return;
+    const go = { ArrowRight: () => reviewPick("shortlisted"), s: () => reviewPick("shortlisted"), ArrowLeft: () => reviewPick("skip"), x: () => reviewPick("skip"), ArrowDown: () => reviewPick(null), l: () => reviewPick(null), o: () => { const j = reviewing(); if (j) openRole(j); }, z: reviewBack, Backspace: reviewBack, Escape: endReview }[e.key];
+    if (go && !e.repeat) { e.preventDefault(); go(); }
+    return;
+  }
   const list = listEl?.list || [];
+  if (e.key === "z") { undo(); return; }
   if (e.key === "/") { e.preventDefault(); document.querySelector(".search input")?.focus(); return; }
   if (!list.length) return;
   let i = list.findIndex((j) => j.key === state.focus);
   const j = list[i];
   const move = (n) => { i = Math.max(0, Math.min(list.length - 1, (i < 0 ? -1 : i) + n)); state.focus = list[i].key; renderList(); document.querySelector(".role.focus")?.scrollIntoView({ block: "nearest" }); };
+  const shown = () => document.querySelector(".role.focus")?.scrollIntoView({ block: "nearest" });
   switch (e.key) {
     case "j": case "ArrowDown": e.preventDefault(); return move(1);
     case "k": case "ArrowUp": e.preventDefault(); return move(-1);
     case "Enter": if (j) { state.open.has(j.key) ? state.open.delete(j.key) : state.open.add(j.key); renderList(); } return;
     case "o": if (j) openRole(j); return;
-    case "s": if (j) { setStatus(j, "shortlisted"); toast(`Shortlisted ${j.title}`); } return;
-    case "a": if (j) { setStatus(j, "applied"); toast(`Marked applied: ${j.title}`); } return;
-    case "x": if (j) { const next = list[i + 1] || list[i - 1]; setStatus(j, "skip"); state.focus = next?.key; toast(`Skipped ${j.title}`); } return;
+    case "s": if (j && canDecide(j)) { state.focus = (list.slice(i + 1).find(undecided) || j).key; decideOne(j, "shortlisted"); shown(); } return;
+    case "a": if (j) decideOne(j, "applied"); return;
+    case "x": if (j && canDecide(j)) { state.focus = (list[i + 1] || list[i - 1])?.key; decideOne(j, "skip"); shown(); } return;
     case "f": if (j && j.status === "applied") followedUp(j); return;
     case "w": if (j) toggleWatch(j); return;
     case "l": if (j) moreLikeThis(j); return;
@@ -525,18 +640,18 @@ function visaRow(r) {
       h("div.sub.trunc", [r.company, r.location, postedAgo(r.posted)].filter(Boolean).join(" · ")),
       r.registered ? h("div.sub.trunc.faint", `${r.group === "check" ? "Name looks like" : "On the register as"} “${r.registered}”`) : ""),
     h("span.mono.muted.hide-sm", r.pay), h("span.chip.hide-sm" + tone, note),
-    r.job ? h("span.chip.faint", { title: "Already in your roles" }, r.job.status) : h("button.ghost", { title: "Add to your roles as shortlisted", onclick: save }, icon("star", 13), "Save"));
+    r.job && !undecided(r.job) ? h("span.chip.faint", { title: "Already in your roles" }, r.job.status) : h("button.ghost.pickit", { title: "Shortlist it, so it's in Roles too", onclick: r.job ? async () => { await decideOne(r.job, "shortlisted"); render(); } : save }, icon("mark", 13), "Shortlist"));
 }
 
 async function render() {
   const s = await send({ type: "getStatus" }).catch(() => ({}));
   setMood(s, 0);
   countEl = h("span.sub");
-  listEl = h("div.roles");
+  listEl = h("div.roles"); actEl = h("span.row"); reviewEl = h("section.console.rv-box"); state.order = null;
   app.replaceChildren(
     h("header.hdr.page.top", { style: "padding-top:1rem;padding-bottom:1rem" },
       tada, h("span.wordmark", "tada"), h("span", { style: "width:.75rem" }),
-      seg([["roles", "Roles"], ["visa", "Visa roles"], ["insights", "Insights"], ["runs", "Runs"]], state.tab, (v) => { state.tab = v; render(); }),
+      seg([["roles", "Roles"], ["visa", "Visa roles"], ["insights", "Insights"], ["runs", "Runs"]], state.tab, (v) => { state.tab = v; state.review = null; render(); }),
       h("div.grow"),
       s.active ? h("span.row.sub", h("span.dot.on"), `Searching · ${s.queued} steps left`) : "",
       s.active ? h("button.rec.stop", { onclick: stopRun }, h("span", { style: "width:8px;height:8px;border-radius:2px;background:currentColor" }), "Stop") : "",
@@ -544,12 +659,12 @@ async function render() {
       s.active ? "" : h("button.rec", { onclick: async () => { const r = await send({ type: "runNow" }); toast(r?.running ? "Already searching." : "Searching. New roles appear here as they're found."); render(); } }, icon("play", 12), "Run"),
       themeButton(), h("a.icon-btn", { href: "settings.html", title: "Settings", "aria-label": "Settings" }, icon("gear"))),
     h("main.page.col", { style: "gap:.75rem" },
-      state.tab === "visa" ? await visaView() : state.tab === "runs" ? await runsView() : state.tab === "insights" ? await insightsView() : [
+      state.tab === "visa" ? await visaView() : state.tab === "runs" ? await runsView() : state.tab === "insights" ? await insightsView() : state.review ? [reviewEl] : [
         onboarding(), queueCard(), mailCard(),
         hscroll(seg(SAVED_VIEWS.map((v) => [v.name, v.name]), state.view, (v) => { state.view = v; state.filters = savedView(v); render(); }, ".scroll")),
         filters(),
         h("div.row", countEl, h("div.grow"),
-          !state.picking && !currentItem(queue) && plan().rows.length ? h("button.rec", { title: "Opens your shortlisted roles one by one with the form filled", onclick: () => { state.picking = true; render(); } }, `Apply to shortlist (${plan().rows.length})`) : "",
+          actEl,
           h("label.row.sub", "Sort", h("select.input.sm", { onchange: (e) => { state.sort = e.target.value; try { localStorage.setItem("jf.sort", state.sort); } catch {} renderList(); } },
             ...SORTS.filter(([k]) => k !== "fit" || resumeSkills.length).map(([k, t]) => h("option", { value: k, selected: state.sort === k }, t)))),
           h("button.ghost", { onclick: () => download("tada.csv", new Blob([toCsv(listEl.list)], { type: "text/csv" })) }, icon("down"), "CSV"),
@@ -557,7 +672,7 @@ async function render() {
             download("tada.xlsx", new Blob([XLSX.write(wb, { type: "array", bookType: "xlsx" })])); } }, icon("down"), "Excel")),
         h("section.console", listEl), keyHints()]),
   );
-  if (state.tab === "roles") renderList();
+  if (state.tab === "roles") renderList(); else dock();
 }
 
 (async () => {
@@ -581,6 +696,7 @@ async function render() {
     const flipped = !!s.active !== wasRunning;
     await visit(); await load();
     setMood(s, jobs.length - count);
+    if (state.order && (back || Date.now() - state.heldAt > 60000)) state.order = null;
     const now = sig(), changed = now !== drawn; drawn = now;
     // the visa list keeps its place unless a run started or ended
     const q = `${queue?.pos}${queue?.status}`, moved = q !== queueWas; queueWas = q;

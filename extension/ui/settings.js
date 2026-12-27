@@ -147,7 +147,7 @@ function watchSec() {
   const list = settings.watchlist || [];
   const add = h("input.input.sm", { placeholder: "Company name", style: "flex:1" });
   const save = async (next) => { await saveSettings({ watchlist: next }, true); await rescorePersonal(d); render(); };
-  return section("watchlist", "Watchlist", "Companies you'd love to work at. Their matching roles get a notification the moment a run finds them, whatever the score, plus 2 points and a Watchlist view. You can also star a company from any role.",
+  return section("watchlist", "Watchlist", "Companies you'd love to work at. Their matching roles get a notification the moment a run finds them, whatever the score, plus 2 points and a Watchlist view. You can also open any role on the dashboard and press Watch this company.",
     h("div.console",
       h("div.console-top", { style: "padding:.75rem" }, add, h("button.ghost", { onclick: () => { const v = add.value.trim(); if (!v) return; if (!list.some((x) => x.toLowerCase() === v.toLowerCase())) save([...list, v]); } }, icon("plus"), "Add")),
       list.length ? h("div.console-row", { style: "flex-wrap:wrap;gap:.375rem;padding:.75rem" }, ...list.map((c) => h("span.chip.amber", c,

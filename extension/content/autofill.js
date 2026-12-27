@@ -327,19 +327,19 @@
     if (hidden || !document.body || host?.isConnected) return;
     const form = looksLikeForm();
     // in a queue the box also shows before the form does, but only once per page, not in every frame
-    if (!force && !form && !(queue && !inFrame)) return;
+    if (!force && !form && !((queue || role) && !inFrame)) return;
     if (!host) {
       host = document.createElement("div");
       host.dataset.tadaFill = "1";
       // inside an embedded form, a fixed button would sit at the bottom of a tall frame, out of sight
       host.style.cssText = inFrame ? "position:sticky;top:12px;z-index:2147483646;display:flex;justify-content:flex-end;padding:8px 12px;pointer-events:none" : "position:fixed;right:18px;bottom:18px;z-index:2147483646";
       root = host.attachShadow({ mode: "closed" });
-      slots = { queue: el("div"), keep: el("div") };
+      slots = { queue: el("div"), keep: el("div"), role: el("div") };
       msg = el("div", { className: "m" });
       const b = el("button", { onclick: () => fill().catch((e) => say(`Couldn't fill: ${e.message}`)) }, el("img", { src: chrome.runtime.getURL("icons/32.png"), width: 18, height: 18, alt: "" }), "Fill with tada");
       slots.fill = b;
       const x = el("button", { className: "x", textContent: "hide", onclick: () => { hidden = true; host.remove(); } });
-      root.append(el("style", { textContent: CSS_TEXT }), el("div", { className: "w" }, slots.queue, slots.keep, msg, b, x));
+      root.append(el("style", { textContent: CSS_TEXT }), el("div", { className: "w" }, slots.role, slots.queue, slots.keep, msg, b, x));
     }
     if (inFrame) document.body.prepend(host); else document.body.append(host);
     draw();
@@ -352,6 +352,14 @@
     left = 5; timer = setInterval(() => { left--; draw(); if (left <= 0) next(); }, 1000);
     draw();
   }
+  // you came here from tada and haven't decided yet: do it here, no need to go back to the list
+  let role = null;
+  const choose = async (status) => { const r = await send({ type: "decideRole", key: role.key, status }); if (r?.role) { role = r.role; draw(); } };
+  function roleCard() {
+    const b = (t, cls, status) => el("button", { textContent: t, className: cls, onclick: () => choose(status) }), done = { shortlisted: "Shortlisted", skip: "Hidden from your list" }[role.status];
+    return el("div", { className: "p" }, el("div", {}, done || "Interested in this one?", el("div", { className: "s", textContent: cut(`${role.title} · ${role.company}`, 90) })),
+      el("div", { className: "r" }, ...(done ? [b("Undo", "g", "clicked")] : [b("Shortlist", "", "shortlisted"), b("Not for me", "g", "skip")])));
+  }
   function draw() {
     if (!slots) return;
     slots.fill.style.display = looksLikeForm() && !sent ? "" : "none";
@@ -361,6 +369,7 @@
       slots.keep.append(el("div", { className: "p" }, el("div", { textContent: offered.length === 1 ? "Save this answer for next time?" : `Save these ${offered.length} answers for next time?` }), ...picks.map((x) => x[2]),
         el("div", { className: "r" }, el("button", { textContent: "Save", onclick: () => { const on = picks.filter(([c]) => c.checked).map((x) => x[1]); on.length ? keep(on) : drop(); } }), el("button", { className: "g", textContent: "Don't save", onclick: drop }))));
     }
+    slots.role.replaceChildren(...(role && !queue && !inFrame && !asked ? [roleCard()] : []));
     slots.queue.replaceChildren();
     if (!queue) return;
     const btn = (t, cls, f) => el("button", { textContent: t, className: cls, onclick: f }), last = queue.at === queue.of;
@@ -370,6 +379,7 @@
       el("div", { className: "r" }, ...(sent ? [btn(last ? "Finish" : "Next now", "", () => next()), ...(timer && left > 0 ? [btn("Stay here", "g", () => { clearInterval(timer); timer = null; draw(); })] : [])]
         : [btn(last ? "I applied, finish" : "I applied, next", "", () => next("applied")), btn("Skip", "g", () => next("skipped")), btn("Stop queue", "g", () => { send({ type: "queueStop" }); queue = null; draw(); })]))));
   }
+  chrome.runtime.onMessage.addListener((m) => { if (m?.type === "roleDecided" && !inFrame) { role = m.role; hidden = false; mount(true); draw(); } });
   chrome.runtime.onMessage.addListener((m, _s, reply) => {
     if (m?.type !== "queueApplied" || !queue || m.key !== queue.key || (inFrame && !host?.isConnected)) return;
     sent = true; hidden = false; mount(true); msg.style.display = "none";
@@ -393,5 +403,6 @@
   obs.observe(document.documentElement, { childList: true, subtree: true });
   mount();
   const joined = send({ type: "queueInfo" }).then((r) => { queue = r?.queue || null; if (queue) { mount(); draw(); auto(); } });
+  if (!inFrame) joined.then(async () => { if (queue) return; const r = (await send({ type: "pageRole" }))?.role; if (r && ["new", "clicked"].includes(r.status)) { role = r; mount(); draw(); } });
   globalThis.__tadaPage = { fill: async () => { hidden = false; await joined; autoDone = true; mount(true); return fill(); }, mount };
 })();
