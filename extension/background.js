@@ -19,6 +19,8 @@ import { applyMails, undoMail, pollFeed } from "./src/sync/gmail.js";
 import { postedDays } from "./src/core/fresh.js";
 import { hideOff } from "./src/core/closed.js";
 import { withApplyLink } from "./src/core/direct.js";
+import { formUrl, applyVia, startQueue, currentItem, finishItem, stopQueue } from "./src/core/applyqueue.js";
+import { rememberAnswers, findAnswer, canRemember } from "./src/core/answers.js";
 import { needsWelcome } from "./src/core/welcome.js";
 import { fillAllowed, ATS_HOST } from "./src/core/fillhosts.js";
 
@@ -280,6 +282,7 @@ async function onApplyLink({ id, url }, sender) {
 
 async function onApplied(msg, tabId) {
   const d = await db();
+  if (await queueApplied(d, msg, tabId)) return;
   const s = await getSettings(d);
   if (s.autoApplied === false) return;
   const jobs = await d.allJobs();
@@ -292,6 +295,61 @@ async function onApplied(msg, tabId) {
   chrome.notifications.create(`applied|${key}`, { type: "basic", iconUrl: "icons/128.png", title: "Marked as applied",
     message: `${job.title} at ${job.company}`, buttons: [{ title: "Undo" }] });
   if (await sheets.isConnected()) sheets.sync(d).catch(() => {});
+}
+
+// ---- the apply queue: one role after another in one tab, each submitted by you ----
+let queueStep = Promise.resolve();
+const inQueue = (fn) => (queueStep = queueStep.catch(() => {}).then(fn));
+// the queue's role in this tab (or in a tab opened from it), or null
+async function queueFor(d, tabId) {
+  const q = await d.getMeta("applyQueue"), it = currentItem(q);
+  if (!it || tabId == null || (await tabRoles())[tabId] !== it.key) return null;
+  return { key: it.key, title: it.title, company: it.company, at: q.pos + 1, of: q.items.length };
+}
+async function openCurrent(d, tabId) {
+  const it = currentItem(await d.getMeta("applyQueue")), job = it && await d.getJob(it.key);
+  if (!job) return;
+  const url = formUrl(job.url);
+  let tab = tabId != null && await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab) tab = await chrome.tabs.create({ url: "about:blank" });
+  await chrome.storage.session.set({ queueTab: tab.id, offered: {} });
+  // remember whose page this is before it loads, so the form knows its role
+  await markOpened(it.key, tab.id, applyVia(job) === "linkedin");
+  await chrome.tabs.update(tab.id, { url, active: true });
+  await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+}
+const queueTab = async () => (await chrome.storage.session.get("queueTab")).queueTab ?? null;
+async function queueNext(d, key, result, tabId) {
+  const q = await d.getMeta("applyQueue");
+  if (currentItem(q)?.key !== key) return;
+  if (result === "applied") await d.updateJob(key, (j) => j && markApplied(j, new Date().toISOString()));
+  const done = await finishItem(d, key, result === "skipped" ? "skipped" : "applied");
+  if (done.status === "active") { await openCurrent(d, tabId ?? await queueTab()); return; }
+  await openDashboard("#queue");
+  if (await sheets.isConnected()) sheets.sync(d).catch(() => {});
+}
+// a confirmation page in the queue's tab: mark it, and let the page count down to the next role
+async function queueApplied(d, msg, tabId) {
+  const now = await queueFor(d, tabId), { queueSent } = await chrome.storage.session.get("queueSent");
+  // the same confirmation page reporting twice, or once more while the next role loads
+  if (queueSent === msg.href) return true;
+  if (!now) return false;
+  await chrome.storage.session.set({ queueSent: msg.href });
+  await d.updateJob(now.key, (j) => j && markApplied(j, new Date().toISOString()));
+  const r = await chrome.tabs.sendMessage(tabId, { type: "queueApplied", key: now.key }).catch(() => null);
+  if (!r?.ok) setTimeout(() => inQueue(() => queueNext(d, now.key, undefined, tabId)).catch((e) => console.warn("queue", e)), 5000);
+  return true;
+}
+
+// ---- answers from application forms: saved only when you say so ----
+async function jobOf(d, msg, tabId) {
+  const key = matchApplied({ href: msg.href, title: msg.title, tabJobKey: (await tabRoles())[tabId] }, await d.allJobs(), (await d.getMeta("recentClicks")) || []);
+  return key ? await d.getJob(key) : null;
+}
+async function tabJob(d, tabId) { const k = (await tabRoles())[tabId]; return k ? await d.getJob(k) : null; }
+async function mayFill(sender) {
+  const picked = (await chrome.storage.session.get("fillTabs")).fillTabs || [];
+  return fillAllowed(sender.url || "", sender.tab?.id, picked);
 }
 
 // came from a LinkedIn role and arrived at the employer's own page: remember it as that role's link
@@ -350,8 +408,8 @@ chrome.notifications.onButtonClicked.addListener(async (id) => {
 chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   (async () => {
     // content scripts may only report confirmations; everything else comes from the extension's own pages
-    if (_sender.tab && !_sender.url?.startsWith(chrome.runtime.getURL("")) && !["appliedDetected", "getFillData", "filledApplication", "landed", "mailSeen", "applyLink"].includes(msg.type)) return { error: "not allowed" };
-    const d = await db();
+    if (_sender.tab && !_sender.url?.startsWith(chrome.runtime.getURL("")) && !["appliedDetected", "getFillData", "filledApplication", "landed", "mailSeen", "applyLink", "queueInfo", "queueNext", "queueStop", "findAnswers", "offerAnswers", "offeredAnswers", "saveAnswers"].includes(msg.type)) return { error: "not allowed" };
+    const own = !_sender.tab || !!_sender.url?.startsWith(chrome.runtime.getURL("")), d = await db();
     switch (msg.type) {
       case "applyLink": return await onApplyLink(msg, _sender);
       case "landed": await onLanded(msg.href, _sender); return { ok: true };
@@ -368,11 +426,40 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
         const file = await d.getMeta("resumeFile");
         let b64 = null;
         if (file?.data) { const u = new Uint8Array(file.data); let s = ""; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); b64 = btoa(s); }
-        const key = matchApplied({ href: msg.href, title: msg.title, tabJobKey: (await tabRoles())[_sender.tab?.id] }, await d.allJobs(), (await d.getMeta("recentClicks")) || []);
-        const job = key ? await d.getJob(key) : null;
-        return { profile, resume: b64 ? { name: file.name, type: file.type, b64 } : null, jobCountry: countryIn(job?.location || ""), job: job ? { title: job.title, company: job.company } : null };
+        const job = await jobOf(d, msg, _sender.tab?.id);
+        return { profile, resume: b64 ? { name: file.name, type: file.type, b64 } : null, jobCountry: job ? job.visaCountry || countryIn(job.location || "") : null, job: job ? { title: job.title, company: job.company } : null };
       }
       case "filledApplication": return { ok: true };
+      case "queueStart": { const q = await startQueue(d, msg.keys || [], Date.now()); if (q) await inQueue(() => openCurrent(d)); return { ok: !!q }; }
+      case "queueOpen": await inQueue(async () => openCurrent(d, await queueTab())); return { ok: true };
+      case "queueInfo": return { queue: await queueFor(d, _sender.tab?.id) };
+      case "queueNext": {
+        // a page may only move the queue it is part of
+        if (own || (await queueFor(d, _sender.tab?.id))?.key === msg.key) await inQueue(() => queueNext(d, msg.key, msg.result, own ? null : _sender.tab.id));
+        return { ok: true };
+      }
+      case "queueStop": if (own || await queueFor(d, _sender.tab?.id)) await stopQueue(d); return { ok: true };
+      case "findAnswers": {
+        if (!(await mayFill(_sender))) return { error: "not allowed" };
+        const list = (await d.getMeta("answers")) || [], company = (await jobOf(d, msg, _sender.tab?.id))?.company;
+        return { answers: (msg.questions || []).slice(0, 200).map((q) => findAnswer(list, q, { company })) };
+      }
+      case "offerAnswers": {
+        if (!(await mayFill(_sender))) return { error: "not allowed" };
+        const items = (msg.items || []).slice(0, 50).filter((x) => canRemember(x.q, x.a)), { offered = {} } = await chrome.storage.session.get("offered");
+        await chrome.storage.session.set({ offered: { ...offered, [_sender.tab.id]: items } });
+        return { items };
+      }
+      case "offeredAnswers": return { items: ((await chrome.storage.session.get("offered")).offered || {})[_sender.tab?.id] || [] };
+      case "saveAnswers": {
+        if (!(await mayFill(_sender))) return { error: "not allowed" };
+        const { offered = {} } = await chrome.storage.session.get("offered"), was = offered[_sender.tab.id] || [];
+        // only what this tab offered and you ticked
+        const items = (msg.items || []).filter((x) => was.some((o) => o.q === x.q && o.a === x.a));
+        await d.setMeta("answers", rememberAnswers(await d.getMeta("answers"), items, { company: (await tabJob(d, _sender.tab.id))?.company, now: new Date().toISOString() }));
+        await chrome.storage.session.set({ offered: { ...offered, [_sender.tab.id]: [] } });
+        return { saved: items.length };
+      }
       case "allowFillTab": {
         const picked = (await chrome.storage.session.get("fillTabs")).fillTabs || [];
         await chrome.storage.session.set({ fillTabs: [...new Set([...picked, msg.tabId])].slice(-20) });

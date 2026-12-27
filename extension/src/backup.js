@@ -2,12 +2,12 @@
 import * as XLSX from "../vendor/xlsx.mjs";
 import { outcomeOf } from "./core/personal.js";
 
-const LISTS = ["profiles", "boards", "applied", "jobs", "listings", "runs"];
+const LISTS = ["profiles", "boards", "applied", "jobs", "listings", "runs", "answers"];
 
 export async function exportBackup(db) {
   const all = await db.exportAll();
   const meta = Object.fromEntries(all.meta.map((m) => [m.k, m.v]));
-  return { version: 1, exportedAt: new Date().toISOString(), settings: meta.settings || null,
+  return { version: 1, exportedAt: new Date().toISOString(), settings: meta.settings || null, answers: meta.answers || [],
     profiles: all.profiles, boards: all.boards, applied: all.applied, jobs: all.jobs, listings: all.listings, runs: all.runs, checkpoints: all.checkpoints };
 }
 
@@ -24,7 +24,7 @@ export async function importBackup(db, o) {
   const errs = validateBackup(o);
   if (errs.length) throw new Error(errs.join("; "));
   await db.importAll({ profiles: o.profiles || [], boards: o.boards || [], applied: o.applied || [], jobs: o.jobs || [], listings: o.listings || [],
-    runs: o.runs || [], checkpoints: o.checkpoints || [], meta: o.settings ? [{ k: "settings", v: o.settings.gmail ? { ...o.settings, gmail: false } : o.settings }] : [] });
+    runs: o.runs || [], checkpoints: o.checkpoints || [], meta: [...(o.settings ? [{ k: "settings", v: o.settings.gmail ? { ...o.settings, gmail: false } : o.settings }] : []), ...(o.answers?.length ? [{ k: "answers", v: o.answers }] : [])] });
 }
 
 const COMPANY = /^(company|company name|employer|organisation|organization)$/;
