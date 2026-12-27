@@ -92,13 +92,16 @@
     const exact = real.find((i) => opts[i].toLowerCase() === v);
     if (exact != null) return exact;
     if (v === "yes" || v === "no") return real.find((i) => new RegExp(`^${v}\\b`, "i").test(opts[i])) ?? -1;
-    return real.find((i) => opts[i].toLowerCase().includes(v) || (v.length > 3 && v.includes(opts[i].toLowerCase()))) ?? -1;
+    // whole words only: "India" is not in "British Indian Ocean Territory"
+    const has = (long, short) => new RegExp(`(^|[^\\p{L}\\p{N}])${short.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}\\p{N}])`, "u").test(long);
+    return real.find((i) => opts[i].toLowerCase().startsWith(v) && has(opts[i].toLowerCase(), v)) ?? real.find((i) => has(opts[i].toLowerCase(), v) || (v.length > 3 && has(v, opts[i].toLowerCase()))) ?? -1;
   }
 
   // place lists read "Pune, Maharashtra, India": the city has to come first and the country has to be there
+  const ISO3 = { india: "ind", germany: "deu", netherlands: "nld", "united kingdom": "gbr", "united states": "usa", ireland: "irl", spain: "esp", portugal: "prt", france: "fra", italy: "ita", poland: "pol", sweden: "swe", norway: "nor", denmark: "dnk", finland: "fin", switzerland: "che", austria: "aut", belgium: "bel", czechia: "cze", romania: "rou", greece: "grc", cyprus: "cyp", hungary: "hun", canada: "can", australia: "aus", "new zealand": "nzl", singapore: "sgp", "united arab emirates": "are", "saudi arabia": "sau", japan: "jpn", brazil: "bra", mexico: "mex", "south africa": "zaf", nigeria: "nga", kenya: "ken", egypt: "egy", pakistan: "pak", bangladesh: "bgd", "sri lanka": "lka", nepal: "npl", philippines: "phl", indonesia: "idn", vietnam: "vnm", malaysia: "mys", thailand: "tha", turkey: "tur", israel: "isr", ukraine: "ukr" };
   function chooseCity(options, value) {
     const [city, ...rest] = String(value).toLowerCase().split(",").map((x) => x.trim()), country = rest.at(-1) || "";
-    return options.findIndex((o) => { const parts = String(o || "").toLowerCase().split(",").map((x) => x.trim()); return !!city && parts[0] === city && (!country || parts.includes(country)); });
+    return options.findIndex((o) => { const parts = String(o || "").toLowerCase().split(",").map((x) => x.trim()); return !!city && parts[0] === city && (!country || parts.includes(country) || (ISO3[country] && parts.at(-1) === ISO3[country])); });
   }
   // which upload boxes are for the resume: the ones that say so, or the only one there is
   function resumeBoxes(labels) {
@@ -159,7 +162,8 @@
     if (!bits.length) { const box = el.closest("label, fieldset, .field, .application-question, [class*='field'], [class*='question'], li, .form-group, div"); const l = box?.matches("label") ? box : box?.querySelector("legend, label, .label, [class*='label'], h3, h4"); if (l) bits.push(l.innerText); }
     return String(bits[0] || el.placeholder || "").split("\n")[0].replace(/\s+/g, " ").trim().slice(0, 400);
   };
-  const isCombo = (el) => el.getAttribute("role") === "combobox";
+  const isLeverPlace = (el) => el.name === "location" && /(^|\.)lever\.co$/.test(location.hostname);   // a text box that only keeps a place picked from its list
+  const isCombo = (el) => el.getAttribute("role") === "combobox" || isLeverPlace(el);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   // what a custom dropdown shows as chosen: its own text box is empty once an option is picked
   const comboShown = (el) => { let b = el.parentElement; for (let i = 0; b && i < 5; i++, b = b.parentElement) { const v = b.querySelector("[class*='single-value'], [class*='singleValue']"); if (v) return v.innerText.trim(); if (b.matches("fieldset, form")) break; } return el.value.trim(); };
@@ -170,13 +174,17 @@
     const city = key === "city", listOnly = el.readOnly || val === "__decline__";
     const before = new Set(document.querySelectorAll("[role=option]"));   // another widget's list (the phone country picker keeps one in the page)
     el.focus();
-    // yes/no and decline lists are short, and a typed "No" would hide "I am not authorized": open those without typing
-    if (listOnly || /^(yes|no)$/i.test(val)) { press(el); if (el.getAttribute("aria-expanded") !== "true") el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", keyCode: 40, bubbles: true })); }
-    else typeIn(el, city ? String(val).split(",")[0] : String(val));
-    for (let i = 0; i < (city ? 20 : 8); i++) {
+    // open it first: some lists ignore typing while closed
+    press(el);
+    await sleep(100);
+    if (el.getAttribute("aria-expanded") === "false") { el.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", code: "ArrowDown", keyCode: 40, bubbles: true })); await sleep(100); }
+    // yes/no and decline lists are short, and a typed "No" would hide "I am not authorized"
+    if (!listOnly && !/^(yes|no)$/i.test(val)) typeIn(el, city ? String(val).split(",")[0] : String(val));
+    if (isLeverPlace(el)) for (const t of ["keydown", "keyup"]) el.dispatchEvent(new KeyboardEvent(t, { key: "e", bubbles: true }));
+    for (let i = 0; i < (city ? 24 : 8); i++) {
       await sleep(150);
       const list = document.getElementById(el.getAttribute("aria-controls") || el.getAttribute("aria-owns") || "");
-      const opts = [...(list || document).querySelectorAll("[role=option]")].filter((o) => (list || !before.has(o)) && o.getBoundingClientRect().height > 0), texts = opts.map((o) => o.innerText);
+      const opts = [...(list || document).querySelectorAll(isLeverPlace(el) ? ".dropdown-location" : "[role=option]")].filter((o) => (list || !before.has(o)) && o.getBoundingClientRect().height > 0), texts = opts.map((o) => o.innerText);
       const at = city ? chooseCity(texts, val) : chooseOption(texts, val);
       if (at < 0) continue;
       press(opts[at]);

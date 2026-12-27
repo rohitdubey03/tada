@@ -74,3 +74,11 @@ test("a city dropdown is matched on city and country", () => {
   assert.equal(chooseCity(["Punes, France", "Pune, West Timor, Indonesia"], "Pune, India"), -1);
   assert.equal(chooseCity(["Loading..."], "Pune, India"), -1);
 });
+test("country and city lists pick the real place", () => {
+  const { chooseCity } = ctx.__jfFill;
+  assert.equal(chooseOption(["British Indian Ocean Territory +246", "India +91"], "India"), 1);
+  assert.equal(chooseOption(["Nigeria", "Niger"], "Niger"), 1);
+  assert.equal(chooseOption(["Yes, Netherlands Highly Skilled Migrant Visa", "No"], "Yes"), 0);
+  assert.equal(chooseCity(["Pune, Maharashtra, IND", "Pune, Phungyar, Kamjong, Manipur, IND"], "Pune, India"), 0);
+  assert.equal(chooseCity(["Berlin, Connecticut, USA", "Berlin, DEU"], "Berlin, Germany"), 1);
+});
