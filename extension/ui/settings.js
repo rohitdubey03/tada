@@ -275,6 +275,20 @@ async function applicantSec() {
       } }, "Save details"))));
 }
 
+async function answersSec() {
+  const list = (await d.getMeta("answers")) || [];
+  const save = async (next, msg) => { await d.setMeta("answers", next); if (msg) toast(msg); };
+  return section("answers", "Applying", "When you answer a question tada doesn't know, it offers to save the answer and uses it on later forms. Long answers and ones that name the company are always marked yellow for you to check. ID numbers, date of birth, health, diversity and visa questions are never saved. Stays in this browser.",
+    h("div.console",
+      field("Most applications a day", "The apply queue stops you at this number, counting everything you marked as applied today. 0 means no limit.",
+        h("input.input.sm", { type: "number", min: 0, style: "width:6rem", value: settings.applyLimit ?? 15, onchange: (e) => saveSettings({ applyLimit: Math.max(0, Math.round(Number(e.target.value) || 0)) }) }), true),
+      list.length ? h("div.console-row", { style: "padding:.625rem 1rem" }, h("span.lbl", `${list.length} saved answer${list.length === 1 ? "" : "s"}`)) : h("div.console-row.sub", { style: "padding:.75rem 1rem" }, "No saved answers yet. Fill a form with tada, answer the yellow questions, and it will offer to save them."),
+      ...list.map((x) => h("div.console-row", { style: "display:grid;grid-template-columns:1fr auto;gap:.5rem;padding:.625rem 1rem;align-items:start" },
+        h("div.col", { style: "gap:.375rem" }, h("div.sub", x.q), h("textarea.input", { rows: x.a.length > 90 ? 4 : 1, value: x.a, "aria-label": x.q, onchange: async (e) => { const a = e.target.value.trim(); if (!a) { e.target.value = x.a; return; } x.a = a; await save(list, "Answer saved"); } })),
+        h("button.ghost", { onclick: async () => { await save(((await d.getMeta("answers")) || []).filter((y) => y.k !== x.k), "Answer removed"); render(); } }, "Remove"))),
+      list.some((x) => x.a.includes("{company}")) ? h("div.console-row.sub", { style: "padding:.625rem 1rem" }, "{company} is replaced with the name of the company you're applying to.") : ""));
+}
+
 async function telegramSec() {
   const tg = settings.telegram?.chatId ? settings.telegram : null, wa = settings.whatsapp?.apikey ? settings.whatsapp : null;
   const err = await d.getMeta("lastDigestError");
@@ -480,7 +494,7 @@ function appearanceSec() {
   return section("appearance", "Appearance", null, h("div.console", field("Theme", "Auto follows Chrome.", seg([["auto", "Auto"], ["light", "Light"], ["dark", "Dark"]], cur, (v) => jfTheme.set(v)), true)));
 }
 
-const NAV = [["location", "Location"], ["registers", "Visa check"], ["profiles", "Profiles"], ["resume", "Resume"], ["applicant", "Applicant details"], ["status", "Automatic status"], ["phone", "Phone digest"], ["watchlist", "Watchlist"], ["likes", "Roles like this"], ["sources", "Sources"], ["schedule", "Schedule"], ["scoring", "Scoring"], ["boards", "Company boards"], ["applied", "Past applications"], ["sheet", "Google Sheet"], ["backup", "Backup"], ["appearance", "Appearance"]];
+const NAV = [["location", "Location"], ["registers", "Visa check"], ["profiles", "Profiles"], ["resume", "Resume"], ["applicant", "Applicant details"], ["answers", "Applying"], ["status", "Automatic status"], ["phone", "Phone digest"], ["watchlist", "Watchlist"], ["likes", "Roles like this"], ["sources", "Sources"], ["schedule", "Schedule"], ["scoring", "Scoring"], ["boards", "Company boards"], ["applied", "Past applications"], ["sheet", "Google Sheet"], ["backup", "Backup"], ["appearance", "Appearance"]];
 
 async function render() {
   settings = await getSettings(d);
@@ -491,7 +505,7 @@ async function render() {
       h("a.ghost", { href: "dashboard.html" }, "Dashboard", icon("arrow")), themeButton()),
     h("main.page.settings",
       h("nav.snav", ...NAV.map(([id, t]) => h("a", { href: `#${id}` }, t))),
-      h("div", locationSec(), await registersSec(), await profilesSec(), await resumeSec(), await applicantSec(), statusSec(), await telegramSec(), watchSec(), await likesSec(), await sourcesSec(), scheduleSec(), scoringSec(), await boardsSec(), await appliedSec(), await sheetSec(), backupSec(), appearanceSec())),
+      h("div", locationSec(), await registersSec(), await profilesSec(), await resumeSec(), await applicantSec(), await answersSec(), statusSec(), await telegramSec(), watchSec(), await likesSec(), await sourcesSec(), scheduleSec(), scoringSec(), await boardsSec(), await appliedSec(), await sheetSec(), backupSec(), appearanceSec())),
     scrim, drawer);
   scrollTo(0, y);
 }

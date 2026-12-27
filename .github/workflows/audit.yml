@@ -10,5 +10,5 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 22 }
-      - run: npm ci && node scripts/live-run.mjs
-      - run: node scripts/audit.mjs
+      - run: npm i --no-save playwright && npx playwright install --with-deps chromium
+      - run: node scripts/form-check.mjs

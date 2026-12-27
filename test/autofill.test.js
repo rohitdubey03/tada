@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import vm from "node:vm";
 const ctx = { URL }; ctx.globalThis = ctx;
 vm.runInNewContext(readFileSync("extension/content/autofill.js", "utf8"), ctx);
-const { classify, answer, chooseOption } = ctx.__jfFill;
+const { classify, answer, chooseOption, essay } = ctx.__jfFill;
 
 test("field labels from Greenhouse, Lever, Ashby and Workable forms", () => {
   const cases = { "First Name*": "first_name", "Last Name *": "last_name", "Full name": "full_name", "Email": "email", "Phone": "phone", "LinkedIn Profile": "linkedin",
@@ -40,4 +40,8 @@ test("option picking", () => {
   assert.equal(chooseOption(["Please select", "Germany", "India", "Indonesia"], "India"), 2);
   assert.equal(chooseOption(["LinkedIn", "Indeed", "Referral"], "LinkedIn"), 0);
   assert.equal(chooseOption(["A", "B"], null), -1);
+});
+
+test("a long question that mentions a city or a phone isn't asking for yours", () => {
+  assert.equal(essay("city", "TEXTAREA", "Tell us about a time you opened a new office location and what you would do differently"), null); assert.equal(essay("city", "INPUT", "Location (City)"), "city"); assert.equal(essay("city", "TEXTAREA", "City"), "city"); assert.equal(essay("notice", "TEXTAREA", "x".repeat(90)), "notice");
 });

@@ -16,6 +16,7 @@ import { STATUSES } from "../src/core/defaults.js";
 import * as XLSX from "../vendor/xlsx.mjs";
 import { startTour } from "./tour.js";
 import { needsWelcome } from "../src/core/welcome.js";
+import { prepare, currentItem } from "../src/core/applyqueue.js";
 import { isFresh, nextVisit, postedAgo, runGroups } from "../src/core/fresh.js";
 import { hideClosed, hideOff } from "../src/core/closed.js";
 import { loadVisaList, visaRolesFor, filterVisa, visaScope, saveVisaRole, sponsorOf, COUNTRIES, FAMILIES } from "../src/core/visalist.js";
@@ -27,7 +28,7 @@ let wasRunning = false;
 
 const app = document.getElementById("app");
 const state = { tab: "roles", view: "Best matches", filters: savedView("Best matches"), open: new Set() };
-let d, mailLog = [], logos = {}, registers = {}, jobs = [], runs = [], profiles = [], lastVisit, urls = new Map(), sheetUrl, resumeSkills = [], settings = {}, setup = {};
+let d, applied = [], queue = null, hasDetails = false, mailLog = [], logos = {}, registers = {}, jobs = [], runs = [], profiles = [], lastVisit, urls = new Map(), sheetUrl, resumeSkills = [], settings = {}, setup = {};
 state.sort = (() => { try { return localStorage.getItem("jf.sort") || "score"; } catch { return "score"; } })();
 
 // a practice role, shown only during the tour when no real roles have arrived; never saved
@@ -46,6 +47,7 @@ async function load() {
   ({ sheetUrl } = await chrome.storage.local.get("sheetUrl"));
   logos = (await d.getMeta("logos")) || {};
   mailLog = (await d.getMeta("mailLog")) || [];
+  [applied, queue, hasDetails] = [await d.getApplied(), await d.getMeta("applyQueue"), !!(await d.getMeta("applicant"))?.email];
   const resume = await d.getMeta("resume");
   for (const id of Object.keys(REGISTERS)) registers[id] ??= !!(await d.getMeta(`register.${id}`));
   settings = (await d.getMeta("settings")) || {};
@@ -253,6 +255,35 @@ function renderList() {
     : [h("div.empty", mascot(jobs.length ? "idle" : wasRunning ? "searching" : "sleepy", 84), h("div.lbl", state.filters.latestRun && runs[0] ? (runs[0].status === "running" ? "Nothing new from this run yet" : "The latest run found nothing new that fits") : jobs.length ? "Nothing matches these filters" : "No roles yet"),
         h("div.sub", state.filters.latestRun && runs[0] ? `It started ${when(runs[0].startedAt)}. Older roles are under the other views.` : jobs.length ? "Try Everything, or lower the minimum score." : wasRunning ? "Searching. Roles appear here as they’re found." : settings.schedule?.paused ? "Click Run to search." : `Click Run, or wait for the next run (${(settings.schedule?.times || DEFAULT_SETTINGS.schedule.times).join(", ")}).`))]));
   listEl.list = list;
+}
+
+// ---- apply queue: pick from your shortlist, then one form after another ----
+const picks = new Map();   // roles you ticked or unticked, by key
+const plan = () => prepare(jobs.filter((j) => !j.demo), applied, { now: Date.now(), limit: settings.applyLimit ?? 15 });
+function queueCard() {
+  const now = currentItem(queue);
+  const top = (title, sub, ...btns) => h("div.console-top", { style: "padding:.875rem 1rem;flex-wrap:wrap" }, h("div.grow", h("div.lbl", title), h("div.sub", sub)), ...btns);
+  if (now) return h("section.console.in", top(`Applying ${queue.pos + 1} of ${queue.items.length}`, `${now.title} · ${now.company}`,
+    h("button.rec", { onclick: () => send({ type: "queueOpen" }) }, "Open the form"),
+    h("button.ghost", { onclick: async () => { await send({ type: "queueNext", key: now.key, result: "applied" }); await load(); render(); } }, "I applied, next"),
+    h("button.ghost", { onclick: async () => { await send({ type: "queueNext", key: now.key, result: "skipped" }); await load(); render(); } }, "Skip"),
+    h("button.ghost", { onclick: async () => { await send({ type: "queueStop" }); await load(); render(); } }, "Stop")));
+  if (queue && ["done", "stopped"].includes(queue.status) && !queue.seen && !state.picking) {
+    const n = (s) => queue.items.filter((i) => i.state === s).length, gone = n("gone");
+    return h("section.console.in", top(queue.status === "done" ? "Queue finished" : "Queue stopped", [`${n("applied")} applied`, n("skipped") ? `${n("skipped")} skipped, still shortlisted` : "", gone ? `${gone} closed or already applied to` : "", n("waiting") ? `${n("waiting")} not reached` : ""].filter(Boolean).join(" · "),
+      h("button.ghost", { onclick: async () => { await d.setMeta("applyQueue", { ...queue, seen: true }); await load(); render(); } }, "Close")));
+  }
+  if (!state.picking) return "";
+  const { rows, today, left } = plan(), on = (r) => r.via !== "easy" && (picks.get(r.job.key) ?? r.on), chosen = rows.filter(on), over = chosen.length > left;
+  const start = async () => { state.picking = false; const r = await send({ type: "queueStart", keys: chosen.map((r) => r.job.key) }); if (!r?.ok) toast("Nothing left to apply to."); picks.clear(); await load(); render(); };
+  return h("section.console.in", top("Apply to your shortlist", "Each form opens filled, with your resume. You check it and press Submit, then the next one opens.",
+    h("button.ghost", { onclick: () => { state.picking = false; picks.clear(); render(); } }, "Cancel"), h("button.rec", { disabled: !chosen.length || over || !hasDetails, onclick: start }, `Start with ${chosen.length}`)),
+    !hasDetails ? h("div.console-row.sub", { style: "padding:.625rem 1rem" }, "Add your details first, so tada has something to fill in. ", h("a.link", { href: "settings.html#applicant" }, "Applicant details")) : "",
+    over || left !== Infinity && today ? h("div.console-row.sub" + (over ? ".warn" : ""), { style: "padding:.625rem 1rem" }, `You applied to ${today} role${today === 1 ? "" : "s"} today. Your daily limit leaves room for ${left}. `, h("a.link", { href: "settings.html#answers" }, "Change the limit")) : "",
+    ...rows.map((r) => h("label.console-row", { style: "display:flex;gap:.75rem;align-items:center;padding:.5rem 1rem;cursor:" + (r.via === "easy" ? "default" : "pointer") },
+      h("input", { type: "checkbox", checked: on(r), disabled: r.via === "easy", onchange: (e) => { picks.set(r.job.key, e.target.checked); render(); } }), h("span.score." + scoreTone(r.job.score), String(r.job.score)),
+      h("div.grow", { style: "min-width:0" }, h("div.lbl.trunc", r.job.title), h("div.sub.trunc", [r.job.company, r.job.location].filter(Boolean).join(" · "))),
+      r.via === "easy" ? h("button.ghost", { onclick: (e) => { e.preventDefault(); openRole(r.job); } }, "Open") : "", h("span.sub", { style: "max-width:18rem" }, r.note))));
 }
 
 // emails tada matched to an application but couldn't read with confidence
@@ -514,10 +545,11 @@ async function render() {
       themeButton(), h("a.icon-btn", { href: "settings.html", title: "Settings", "aria-label": "Settings" }, icon("gear"))),
     h("main.page.col", { style: "gap:.75rem" },
       state.tab === "visa" ? await visaView() : state.tab === "runs" ? await runsView() : state.tab === "insights" ? await insightsView() : [
-        onboarding(), mailCard(),
+        onboarding(), queueCard(), mailCard(),
         hscroll(seg(SAVED_VIEWS.map((v) => [v.name, v.name]), state.view, (v) => { state.view = v; state.filters = savedView(v); render(); }, ".scroll")),
         filters(),
         h("div.row", countEl, h("div.grow"),
+          !state.picking && !currentItem(queue) && plan().rows.length ? h("button.rec", { title: "Opens your shortlisted roles one by one with the form filled", onclick: () => { state.picking = true; render(); } }, `Apply to shortlist (${plan().rows.length})`) : "",
           h("label.row.sub", "Sort", h("select.input.sm", { onchange: (e) => { state.sort = e.target.value; try { localStorage.setItem("jf.sort", state.sort); } catch {} renderList(); } },
             ...SORTS.filter(([k]) => k !== "fit" || resumeSkills.length).map(([k, t]) => h("option", { value: k, selected: state.sort === k }, t)))),
           h("button.ghost", { onclick: () => download("tada.csv", new Blob([toCsv(listEl.list)], { type: "text/csv" })) }, icon("down"), "CSV"),
@@ -534,7 +566,7 @@ async function render() {
   const wantsTour = location.hash === "#tour";
   if (wantsTour) history.replaceState(null, "", location.pathname);
   await visit();
-  const VIEW_HASH = { "#run": "Latest run", "#new": "New since last visit", "#watchlist": "Watchlist", "#followup": "Follow up", "#like": "Like your picks" };
+  const VIEW_HASH = { "#queue": "Best matches", "#run": "Latest run", "#new": "New since last visit", "#watchlist": "Watchlist", "#followup": "Follow up", "#like": "Like your picks" };
   const fromHash = () => { const v = VIEW_HASH[location.hash]; if (v) { state.tab = "roles"; state.view = v; state.filters = savedView(v); history.replaceState(null, "", location.pathname); } return !!v; };
   fromHash();
   addEventListener("hashchange", async () => { if (fromHash()) { await load(); render(); } });
@@ -542,8 +574,8 @@ async function render() {
   watchOpens(openedElsewhere).catch((e) => console.warn("opens", e));
   if (wantsTour) tour();
   // refresh while a run is going, when statuses change elsewhere (auto-applied, sheet sync), and when the day changes
-  const sig = () => [lastVisit, new Date().toDateString(), runs[0]?.id, runs[0]?.status, mailLog.filter((e) => e.pending).length, jobs.map((j) => j.status + j.score + (j.closedAt || "") + (j.offTarget || "")).join()].join("|");
-  let drawn = sig();
+  const sig = () => [lastVisit, queue?.startedAt, queue?.status, queue?.pos, new Date().toDateString(), runs[0]?.id, runs[0]?.status, mailLog.filter((e) => e.pending).length, jobs.map((j) => j.status + j.score + (j.closedAt || "") + (j.offTarget || "")).join()].join("|");
+  let drawn = sig(), queueWas = `${queue?.pos}${queue?.status}`;
   async function refresh(back) {
     const count = jobs.length, s = await send({ type: "getStatus" }).catch(() => ({}));
     const flipped = !!s.active !== wasRunning;
@@ -551,7 +583,8 @@ async function render() {
     setMood(s, jobs.length - count);
     const now = sig(), changed = now !== drawn; drawn = now;
     // the visa list keeps its place unless a run started or ended
-    if (flipped || (state.tab === "runs" && (s.active || changed))) render();
+    const q = `${queue?.pos}${queue?.status}`, moved = q !== queueWas; queueWas = q;
+    if (flipped || (moved && state.tab === "roles") || (state.tab === "runs" && (s.active || changed))) render();
     else if (state.tab !== "visa" && (changed || back)) { state.tab === "roles" ? renderList() : render(); }
   }
   setInterval(() => { if (!document.hidden && !document.activeElement?.matches("textarea,input,select")) refresh().catch((e) => console.warn("refresh", e)); }, 5000);
