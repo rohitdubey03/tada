@@ -3,7 +3,7 @@ import { db, h, icon, send, ago, toast, seg, hscroll, toggle, themeButton, link,
 import { countriesOf, filterJobs, savedView, SAVED_VIEWS, toCsv, exportRows, fitFor, sortJobs, SORTS, explainRun, runProblems } from "../src/ui/viewmodel.js";
 import { extractSkills } from "../src/core/skills.js";
 import { followUpDue, isWatched } from "../src/core/personal.js";
-import { rescorePersonal } from "../src/run/rescore.js";
+import { onDbChange } from "../src/store/db.js";
 import { seedFromJob, likeSignal } from "../src/core/likeness.js";
 import { monogram } from "../src/core/logos.js";
 import { normCompany } from "../src/core/filters.js";
@@ -16,7 +16,7 @@ import { STATUSES } from "../src/core/defaults.js";
 import * as XLSX from "../vendor/xlsx.mjs";
 import { startTour } from "./tour.js";
 import { needsWelcome } from "../src/core/welcome.js";
-import { prepare, currentItem } from "../src/core/applyqueue.js";
+import { prepare, currentItem, isReady } from "../src/core/applyqueue.js";
 import { undecided, canDecide, snapshot, restore, steady } from "../src/core/triage.js";
 import { isFresh, nextVisit, postedAgo, runGroups } from "../src/core/fresh.js";
 import { hideClosed, hideOff } from "../src/core/closed.js";
@@ -29,7 +29,7 @@ let wasRunning = false;
 
 const app = document.getElementById("app");
 const state = { tab: "roles", view: "Best matches", filters: savedView("Best matches"), open: new Set() };
-let d, applied = [], queue = null, hasDetails = false, mailLog = [], logos = {}, registers = {}, jobs = [], runs = [], profiles = [], lastVisit, urls = new Map(), sheetUrl, resumeSkills = [], settings = {}, setup = {};
+let d, applied = [], queue = null, hasDetails = false, mailLog = [], logos = {}, registers = {}, jobs = [], runs = [], profiles = [], lastVisit, byKey = new Map(), status = {}, sheetUrl, resumeSkills = [], settings = {}, setup = {};
 state.sort = (() => { try { return localStorage.getItem("jf.sort") || "score"; } catch { return "score"; } })();
 
 // a practice role, shown only during the tour when no real roles have arrived; never saved
@@ -40,22 +40,40 @@ const DEMO = () => ({ demo: true, key: "__demo", profileIds: [], title: "Example
 // save only what you changed: the rest may have been updated by a run since this page loaded
 const saveJob = async (j, ...fields) => { if (!j.demo) await d.updateJob(j.key, (cur) => cur && { ...cur, ...Object.fromEntries(fields.map((f) => [f, j[f]])) }); };
 
+// everything except the roles: small, and read side by side
+async function loadRest() {
+  const M = (k) => d.getMeta(k), had = Object.keys(REGISTERS).filter((id) => !registers[id]);
+  const [pr, ru, ap, st, logo, mail, q, applicant, resume, reviewed, dismissed, local, ...regs] = await Promise.all([d.getProfiles(), d.getRuns(60), d.getApplied(), M("settings"), M("logos"), M("mailLog"), M("applyQueue"), M("applicant"), M("resume"), M("profileReviewed"), M("onboardingDismissed"),
+    chrome.storage.local.get("sheetUrl"), ...had.map((id) => d.hasMeta(`register.${id}`))]);
+  [profiles, runs, applied, settings, logos, mailLog, queue, hasDetails, sheetUrl] = [pr, ru, ap, st || {}, logo || {}, mail || [], q, !!applicant?.email, local.sheetUrl];
+  had.forEach((id, i) => { registers[id] = regs[i]; });
+  resumeSkills = resume?.text ? extractSkills(resume.text, settings.extraSkills || []) : [];
+  setup = { location: !!settings.home?.country && !settings.home?.guessed, profile: !!reviewed, resume: !!resume?.text, tracker: applied.length > 0,
+    watch: (settings.watchlist || []).length > 0, run: runs[0]?.status === "done", dismissed: !!dismissed };
+}
 async function load() {
   d = await db;
-  [jobs, profiles, runs] = await Promise.all([d.allJobs(), d.getProfiles(), d.getRuns(60)]);
-  if (demo && !jobs.length) jobs = [demo];
-  urls = new Map((await d.allListings()).map((l) => [l.id, l.url]));
-  ({ sheetUrl } = await chrome.storage.local.get("sheetUrl"));
-  logos = (await d.getMeta("logos")) || {};
-  mailLog = (await d.getMeta("mailLog")) || [];
-  [applied, queue, hasDetails] = [await d.getApplied(), await d.getMeta("applyQueue"), !!(await d.getMeta("applicant"))?.email];
-  const resume = await d.getMeta("resume");
-  for (const id of Object.keys(REGISTERS)) registers[id] ??= !!(await d.getMeta(`register.${id}`));
-  settings = (await d.getMeta("settings")) || {};
-  resumeSkills = resume?.text ? extractSkills(resume.text, settings.extraSkills || []) : [];
-  setup = { location: !!settings.home?.country && !settings.home?.guessed, profile: !!(await d.getMeta("profileReviewed")), resume: !!resume?.text, tracker: (await d.getApplied()).length > 0,
-    watch: (settings.watchlist || []).length > 0, run: (await d.getRuns(1)).some((r) => r.status === "done"), dismissed: !!(await d.getMeta("onboardingDismissed")) };
+  const [all] = await Promise.all([d.allJobs(), loadRest()]);
+  jobs = demo && !all.length ? [demo] : all;
+  byKey = new Map(jobs.map((j) => [j.key, j])); rowCache.clear();
 }
+// re-read only these roles, a few at a time so the page stays responsive
+async function mergeJobs(keys) {
+  for (let i = 0; i < keys.length; i += 200) {
+    const part = keys.slice(i, i + 200), fresh = await d.getJobs(part);
+    part.forEach((k, x) => {
+      const j = fresh[x], cur = byKey.get(k);
+      if (!j) { if (cur) { byKey.delete(k); jobs = jobs.filter((y) => y !== cur); } }
+      else if (cur) { for (const f of Object.keys(cur)) if (!(f in j)) delete cur[f]; Object.assign(cur, j); }
+      else { byKey.set(k, j); jobs.push(j); }
+    });
+    if (i + 200 < keys.length) await new Promise((r) => setTimeout(r));
+  }
+}
+// what other parts of tada changed since this page last looked
+let news = { jobs: new Set(), rest: false, all: false };
+onDbChange((c) => { if (c.all) news.all = true; else if (c.jobs) c.jobs.forEach((k) => news.jobs.add(k)); else news.rest = true; });
+let refresh = async () => {};
 
 const drafts = new Map();   // notes typed but not saved yet, so a refresh doesn't wipe them
 // "New since last visit" counts from the last time you were here, not from the last reload
@@ -66,8 +84,8 @@ async function visit() {
 
 async function openRole(j, url) {
   if (j.demo) { toast("This is a practice role. Real ones open the listing."); return; }
-  await send({ type: "openRole", key: j.key, url });
   showClicked(j);
+  await send({ type: "openRole", key: j.key, url });
 }
 function showClicked(j) {
   if (j.status !== "new") return;
@@ -76,35 +94,36 @@ function showClicked(j) {
 }
 // opened from the right-click menu, or by middle-click or Ctrl+click
 async function openedElsewhere(key, tabId) {
-  const j = jobs.find((x) => x.key === key);
+  const j = byKey.get(key);
   if (!j || j.demo) return;
-  await send({ type: "roleOpened", key, tabId });
   showClicked(j);
+  await send({ type: "roleOpened", key, tabId });
 }
 const byBrowser = (e) => e.ctrlKey || e.metaKey || e.shiftKey;   // the browser opens these itself
 
 const fuDays = () => settings.followUpDays ?? 7;
 const LIKED = new Set(["shortlisted", "applied", "assessment", "interview", "offer"]);
-async function setStatus(j, status) {
-  const was = j.status;
-  Object.assign(j, withHistory(j, status), { appliedAuto: false });
-  hold(); renderList();
-  await saveJob(j, "status", "statusAt", "history", "appliedAuto");
+// show the change first, then save it: all of it in one step, however many roles
+async function setStatus(list, change) {
+  const was = new Map(list.map((j) => [j.key, j.status]));
+  hold();
+  for (const j of list) Object.assign(j, change(j));
+  renderList();
+  const save = list.filter((j) => !j.demo), pick = ({ status, statusAt, history, appliedAuto }) => ({ status, statusAt, history, appliedAuto }), next = new Map(save.map((j) => [j.key, pick(j)]));
+  try { if (save.length) await d.updateJobs([...next.keys()], (cur) => cur && { ...cur, ...next.get(cur.key) }); }
+  catch (e) { toast(`Couldn't save that: ${e.message}`, true); await load(); renderList(); return; }
   // roles you shortlist or apply to teach tada what you like
-  if (!j.demo && settings.learnLikes !== false && LIKED.has(was) !== LIKED.has(status)) learnSoon();
+  if (settings.learnLikes !== false && save.some((j) => LIKED.has(was.get(j.key)) !== LIKED.has(j.status))) learnSoon();
 }
 // rows stay where they are while you go through them; the new order comes with the next view, sort or visit
-const hold = () => { state.order ||= (listEl?.list || []).map((j) => j.key); state.heldAt = Date.now(); };
-// learn from a batch of picks once you pause, not after each one
-let learnTimer, learnAgain = false, learning = false;
-function learnSoon() {
+const hold = () => { state.order ||= (listEl?.list || []).map((j) => j.key); };
+// learn from a batch of picks once you pause, not after each one. The work happens outside this page, so it never freezes.
+let learnTimer;
+function learnSoon(ms = 1500) {
   clearTimeout(learnTimer);
   learnTimer = setTimeout(async () => {
-    if (learning) { learnAgain = true; return; }
-    learning = true;
-    try { do { learnAgain = false; await rescorePersonal(d); await load(); } while (learnAgain); } catch (e) { console.warn("learn", e); } finally { learning = false; }
-    if (state.tab === "roles" && !document.activeElement?.matches("textarea,input,select")) renderList();
-  }, 1500);
+    try { await send({ type: "learn" }); if (!document.activeElement?.matches("textarea,input,select")) await refresh(); } catch (e) { console.warn("learn", e); }
+  }, ms);
 }
 
 // ---- quick decisions, each with an undo ----
@@ -117,26 +136,21 @@ async function decideAll(list, status) {
   undos = [...undos, entry].slice(-50);
   const label = DONE[status] || `Set to ${status}`;
   if (!state.review) toast(picked.length > 1 ? `${label} ${picked.length} roles` : `${label}: ${picked[0].title}`, false, { label: "Undo", run: () => undo(entry) });
-  await Promise.all(picked.map((j) => setStatus(j, status)));
+  await setStatus(picked, (j) => ({ ...withHistory(j, status), appliedAuto: false }));
 }
 const decideOne = (j, status) => decideAll([j], status);
 async function undo(entry = undos.at(-1)) {
   if (!entry || !undos.includes(entry)) return;
-  undos = undos.filter((e) => e !== entry); hold();
-  for (const { key, was } of entry.step) {
-    const j = jobs.find((x) => x.key === key), back = restore(j, was, entry.status);
-    if (!back) continue;
-    Object.assign(j, back);
-    await saveJob(j, "status", "statusAt", "history", "appliedAuto");
-    if (state.review?.done[key]) { delete state.review.done[key]; state.review.at = Math.max(0, state.review.keys.indexOf(key)); }
-  }
+  undos = undos.filter((e) => e !== entry);
   document.querySelector(".toast")?.remove();
-  if (settings.learnLikes !== false) learnSoon();
-  renderList();
+  const back = new Map(entry.step.map(({ key, was }) => [key, restore(byKey.get(key), was, entry.status)]).filter(([, j]) => j));
+  for (const key of back.keys()) if (state.review?.done[key]) { delete state.review.done[key]; state.review.at = Math.max(0, state.review.keys.indexOf(key)); }
+  await setStatus([...back.keys()].map((k) => byKey.get(k)), (j) => back.get(j.key));
 }
 async function followedUp(j) {
-  j.followedUpAt = new Date().toISOString(); await saveJob(j, "followedUpAt");
+  j.followedUpAt = new Date().toISOString();
   toast(`Next reminder in ${fuDays()} days`); renderList();
+  await saveJob(j, "followedUpAt");
 }
 async function moreLikeThis(j) {
   if (j.demo) return;
@@ -147,7 +161,7 @@ async function moreLikeThis(j) {
   const seed = seedFromJob(j);
   settings = { ...settings, likes: [...likes, seed] };
   await d.setMeta("settings", settings);
-  await rescorePersonal(d); await load();
+  learnSoon(0);
   const n = jobs.filter((x) => likeSignal(x, [seed], settings.weights)).length;
   toast(`${n ? `${n} role${n === 1 ? "" : "s"} you already have look like it.` : "Nothing you already have looks like it yet."} New ones get points on every run. See “Like your picks”.`);
   renderList();
@@ -157,10 +171,10 @@ async function toggleWatch(j) {
   const list = settings.watchlist || [];
   const on = isWatched(j, list);
   settings = { ...settings, watchlist: on ? list.filter((w) => !isWatched({ company: w }, [j.company])) : [...list, j.company] };
-  await d.setMeta("settings", settings);
-  await rescorePersonal(d); await load();
   toast(on ? `${j.company} removed from your watchlist` : `Watching ${j.company}. You'll get a notification when they post a matching role.`);
   renderList();
+  await d.setMeta("settings", settings);
+  learnSoon(0);
 }
 
 function statusPill(j) {
@@ -223,7 +237,7 @@ function detail(j) {
       a.evidence?.sponsorship ? h("div.quote", a.evidence.sponsorship) : "",
       visaBlock(j),
       h("div.lbl", { style: "margin-top:.25rem" }, "Listed on"),
-      h("div.row", { style: "flex-wrap:wrap" }, ...(j.listingIds || []).map((id) => h("button.ghost", { onclick: () => openRole(j, urls.get(id) || j.url) },
+      h("div.row", { style: "flex-wrap:wrap" }, ...(j.listingIds || []).map((id) => h("button.ghost", { onclick: () => d.getListing(id).then((l) => openRole(j, l?.url || j.url)) },
         SOURCE_LABEL[id.split(":")[0]] || id.split(":")[0], icon("ext")))),
       notes,
       h("div.row", h("span.sub.grow", `First seen ${ago(j.firstSeen)} · last seen ${ago(j.lastSeen)}${j.appliedAuto ? " · marked applied automatically" : ""}`),
@@ -266,7 +280,7 @@ function fitBlock(j) {
 const hostOf = (u) => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch { return "the listing"; } };
 function roleRow(j) {
   const isOpen = state.open.has(j.key);
-  const row = h("div.role" + (isOpen ? ".open" : "") + (state.focus === j.key ? ".focus" : "") + (j.status !== "new" ? ".seen" : "") + (j.closedAt ? ".closed" : ""), { "data-key": j.key, onclick: () => { isOpen ? state.open.delete(j.key) : state.open.add(j.key); renderList(); } },
+  const row = h("div.role" + (isOpen ? ".open" : "") + (j.status !== "new" ? ".seen" : "") + (j.closedAt ? ".closed" : ""), { "data-key": j.key, onclick: () => { isOpen ? state.open.delete(j.key) : state.open.add(j.key); renderList(); } },
     h("span.score." + scoreTone(j.score), String(j.score)),
     h("div.who", companyLogo(j.company), h("div", { style: "min-width:0" },
       h("div.row", isFresh(j, runs) ? h("span.fresh", { title: "Found by the latest run, not opened yet" }) : "", h("a.t.trunc", { href: j.url, "data-open": j.key, title: /linkedin\.com$/.test(hostOf(j.url)) && j.apply !== "easy" && settings.skipLinkedin !== false ? "Opens the employer's page, by way of LinkedIn (marks it opened)" : `Opens ${hostOf(j.url)} (marks it opened)`, onclick: (e) => { e.stopPropagation(); if (byBrowser(e)) return; e.preventDefault(); openRole(j); } }, j.title),
@@ -286,6 +300,41 @@ function roleRow(j) {
     icon("chev"));
   return isOpen ? [row, detail(j)] : [row];
 }
+// rows already drawn are kept and only redrawn when something they show has changed
+const rowCache = new Map();
+let rowsFor = "";
+function rowNodes(j) {
+  const b = visaLine(j), open = state.open.has(j.key);
+  const sig = [open, j.status, j.score, j.title, j.company, j.location, j.url, j.closedAt, j.postedDate, j.statusAt, j.followedUpAt, j.apply, j.hardFail?.length, b?.visa, b?.source, b?.evidence, j.analysis?.workMode, j.analysis?.salary?.text, logos[normCompany(j.company)], state.sort === "found" ? ago(j.firstSeen) : "",
+    // the details show more, so they follow more; otherwise they stay put, along with anything you're typing there
+    open ? JSON.stringify([j.breakdown, j.notes, j.hardFail, j.listingIds, j.appliedAuto, mailLog.filter((e) => e.key === j.key)]) : ""].join("|");
+  const old = rowCache.get(j.key);
+  if (old && old.sig === sig) return old.nodes;
+  const nodes = roleRow(j);
+  rowCache.set(j.key, { sig, nodes });
+  return nodes;
+}
+// put these nodes in this order, touching only what's different
+function place(parent, nodes) {
+  const want = new Set(nodes);
+  for (const n of [...parent.childNodes]) if (!want.has(n)) n.remove();
+  let at = parent.firstChild;
+  for (const n of nodes) { if (n === at) at = at.nextSibling; else parent.insertBefore(n, at); }
+}
+// long lists are drawn as you scroll
+const STEP = 60;
+let shown = STEP;
+const more = h("div.more", { "aria-hidden": "true" });
+new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting) && listEl?.list?.length > shown) { shown += STEP; renderList(); } }, { rootMargin: "1500px" }).observe(more);
+function setFocus(key, scroll = true) {
+  state.focus = key;
+  const i = (listEl?.list || []).findIndex((j) => j.key === key);
+  if (i >= shown) { shown = i + STEP; renderList(); }
+  listEl?.querySelector(".role.focus")?.classList.remove("focus");
+  const row = rowCache.get(key)?.nodes[0];
+  row?.classList.add("focus");
+  if (scroll) row?.scrollIntoView({ block: "nearest" });
+}
 
 // "today, 12:00 PM", "yesterday, 8:00 PM", "20 Dec, 8:00 PM"
 const when = (iso, dayOnly) => {
@@ -300,18 +349,38 @@ function renderList() {
   const shut = state.filters.closed || state.filters.showHidden ? 0 : jobs.filter(hideClosed).length;
   const off = state.filters.offTarget || state.filters.showHidden ? 0 : jobs.filter((j) => hideOff(j) && !hideClosed(j)).length;
   countEl.replaceChildren(`${list.length} of ${jobs.length} roles`, ...(wait.length > 1 && wait.length <= 30 ? [" · ", h("button.link", { title: "Everything shown here that you haven't decided on", onclick: () => decideAll(wait, "shortlisted") }, `Shortlist all ${wait.length}`)] : []), ...(off ? [" · ", h("button.link", { title: "Saved earlier, but they don't fit your keywords or locations any more", onclick: () => { state.view = null; state.filters = { offTarget: true, showFlagged: true }; render(); } }, `${off} outside your search, hidden`)] : []), ...(shut ? [" · ", h("button.link", { onclick: () => { state.view = null; state.filters = { closed: true, showFlagged: true, showHidden: true }; render(); } }, `${shut} closed, hidden`)] : []));
-  listEl.replaceChildren(...(list.length ? state.sort === "found" ? runGroups(list, runs).flatMap((g) => [h("div.run-head", h("span.lbl", g.latest ? (g.run.status === "running" ? "This run" : "Latest run") : g.run ? "Earlier run" : "Found earlier"), h("span.sub.grow", when(g.at, !g.run)), h("span.sub", `${g.jobs.length} role${g.jobs.length === 1 ? "" : "s"}`)), ...g.jobs.flatMap(roleRow)]) : list.flatMap(roleRow)
-    : [h("div.empty", mascot(jobs.length ? "idle" : wasRunning ? "searching" : "sleepy", 84), h("div.lbl", state.filters.latestRun && runs[0] ? (runs[0].status === "running" ? "Nothing new from this run yet" : "The latest run found nothing new that fits") : jobs.length ? "Nothing matches these filters" : "No roles yet"),
-        h("div.sub", state.filters.latestRun && runs[0] ? `It started ${when(runs[0].startedAt)}. Older roles are under the other views.` : jobs.length ? "Try Everything, or lower the minimum score." : wasRunning ? "Searching. Roles appear here as they’re found." : settings.schedule?.paused ? "Click Run to search." : `Click Run, or wait for the next run (${(settings.schedule?.times || DEFAULT_SETTINGS.schedule.times).join(", ")}).`))]));
+  // things every row depends on: when one changes, all rows are drawn again
+  const all = [state.sort === "found", new Date().toDateString(), runs[0]?.id, runs[0]?.status, runs[0]?.finishedAt, fuDays(), settings.skipLinkedin, (settings.watchlist || []).join(), resumeSkills.join()].join("|");
+  if (all !== rowsFor) { rowCache.clear(); rowsFor = all; }
+  const nodes = [];
+  if (!list.length) nodes.push(h("div.empty", mascot(jobs.length ? "idle" : wasRunning ? "searching" : "sleepy", 84), h("div.lbl", state.filters.latestRun && runs[0] ? (runs[0].status === "running" ? "Nothing new from this run yet" : "The latest run found nothing new that fits") : jobs.length ? "Nothing matches these filters" : "No roles yet"),
+        h("div.sub", state.filters.latestRun && runs[0] ? `It started ${when(runs[0].startedAt)}. Older roles are under the other views.` : jobs.length ? "Try Everything, or lower the minimum score." : wasRunning ? "Searching. Roles appear here as they’re found." : settings.schedule?.paused ? "Click Run to search." : `Click Run, or wait for the next run (${(settings.schedule?.times || DEFAULT_SETTINGS.schedule.times).join(", ")}).`)));
+  else if (state.sort === "found") {
+    let n = 0;
+    for (const g of runGroups(list, runs)) {
+      if (n >= shown) break;
+      nodes.push(h("div.run-head", h("span.lbl", g.latest ? (g.run.status === "running" ? "This run" : "Latest run") : g.run ? "Earlier run" : "Found earlier"), h("span.sub.grow", when(g.at, !g.run)), h("span.sub", `${g.jobs.length} role${g.jobs.length === 1 ? "" : "s"}`)));
+      for (const j of g.jobs.slice(0, shown - n)) nodes.push(...rowNodes(j));
+      n += g.jobs.length;
+    }
+  } else for (const j of list.slice(0, shown)) nodes.push(...rowNodes(j));
+  if (list.length > shown) nodes.push(more);
+  place(listEl, nodes);
   listEl.list = list;
+  if (state.focus) setFocus(state.focus, false);
   actEl?.replaceChildren(...(wait.length ? [h("button.rec", { title: "One role at a time: arrow keys to shortlist or pass", onclick: startReview }, `Review ${wait.length}`)] : []));
   dock();
 }
 
 // ---- your shortlist, always one click away from applying ----
+const readyCount = () => jobs.filter((j) => !j.demo && isReady(j)).length;
+let dockWas = "";
 function dock() {
+  const n = state.tab === "roles" && !state.review && !state.picking && !currentItem(queue) ? readyCount() : 0;
+  const sig = n ? `${n}${state.view === "Shortlisted"}` : "";
+  if (sig === dockWas) return;
+  dockWas = sig;
   document.querySelector(".dock")?.remove();
-  const n = state.tab === "roles" && !state.review && !state.picking && !currentItem(queue) ? plan().rows.length : 0;
   document.body.classList.toggle("docked", n > 0);
   if (!n) return;
   document.body.append(h("div.dock", icon("mark", 15), h("span.lbl", `${n} shortlisted`),
@@ -328,13 +397,13 @@ function startReview() {
   render(); scrollTo(0, 0);
 }
 function endReview() { state.review = null; state.order = null; render(); }
-const reviewing = () => { const v = state.review; return v && jobs.find((j) => j.key === v.keys[v.at]); };
+const reviewing = () => { const v = state.review; return v && byKey.get(v.keys[v.at]); };
 async function reviewPick(status) {
   const v = state.review, j = reviewing();
   if (!j) return;
   v.done[j.key] = status || "later"; v.at++;
   // roles that closed or were decided elsewhere in the meantime
-  while (v.at < v.keys.length && !undecided(jobs.find((x) => x.key === v.keys[v.at]))) v.at++;
+  while (v.at < v.keys.length && !undecided(byKey.get(v.keys[v.at]))) v.at++;
   if (status) await decideOne(j, status); else renderList();
 }
 function reviewBack() {
@@ -345,7 +414,7 @@ function reviewBack() {
 let reviewEl;
 function drawReview() {
   if (!reviewEl) return;
-  const v = state.review, j = reviewing(), n = (s) => Object.values(v.done).filter((x) => x === s).length, ready = plan().rows.length;
+  const v = state.review, j = reviewing(), n = (s) => Object.values(v.done).filter((x) => x === s).length, ready = readyCount();
   dock();
   const top = h("div.rv-top", h("div.bar.grow", h("i", { style: `width:${Math.round((v.at / v.keys.length) * 100)}%` })), h("span.mono.muted", `${Math.min(v.at + 1, v.keys.length)}/${v.keys.length}`), h("button.ghost", { onclick: endReview }, "Back to the list"));
   if (!j) {
@@ -398,7 +467,7 @@ const NEWS = { applied: "Application received", assessment: "Assessment", interv
 function mailCard() {
   const ask = mailLog.filter((e) => e.pending).map((e) => ({ ...e, roles: e.keys.map((k) => jobs.find((j) => j.key === k)).filter(Boolean) })).filter((e) => e.roles.length);
   if (!ask.length) return "";
-  const act = async (e, key, status) => { await answerMail(d, e.id, key, status); if (status) await rescorePersonal(d); await load(); toast(status ? "Updated" : "Ignored"); render(); };
+  const act = async (e, key, status) => { await answerMail(d, e.id, key, status); await load(); toast(status ? "Updated" : "Ignored"); render(); if (status) learnSoon(0); };
   return h("section.console.in", h("div.console-top", { style: "padding:.875rem 1rem" }, h("div.grow", h("div.lbl", `${ask.length} email${ask.length > 1 ? "s" : ""} to check`), h("div.sub", "Replies from Gmail that tada wasn't sure about."))),
     ...ask.slice(0, 5).map((e) => {
       const role = h("select.input.sm", { "aria-label": "Role" }, ...e.roles.map((j) => h("option", { value: j.key }, `${j.title} · ${j.company}`)));
@@ -415,7 +484,7 @@ function filters() {
   const places = countriesOf(filterJobs(jobs, { ...f, country: undefined, text: "", lastVisit, runs, resumeSkills, followUpDays: fuDays(), now: Date.now(), watchlist: settings.watchlist || [] }));
   if (f.country && !places.some(([c]) => c === f.country)) places.push([f.country, 0]);
   return h("div.toolbar",
-    h("label.search", icon("search"), h("input.input", { placeholder: "Search title, company, notes", value: f.text || "", oninput: (e) => { f.text = e.target.value; renderList(); } })),
+    h("label.search", icon("search"), h("input.input", { placeholder: "Search title, company, notes", value: f.text || "", oninput: (e) => { f.text = e.target.value; shown = STEP; renderList(); } })),
     profiles.length > 1 ? h("select.input.sm", { onchange: upd("profile") }, opt("", "All profiles", f.profile || ""), ...profiles.map((p) => opt(p.id, p.name, f.profile))) : "",
     h("select.input.sm", { onchange: upd("status") }, opt("", "Any status", f.status || ""), ...STATUSES.map((s) => opt(s, s[0].toUpperCase() + s.slice(1), f.status))),
     h("select.input.sm", { "aria-label": "Country", onchange: upd("country") }, opt("", "Any country", f.country || ""), ...places.map(([c, n]) => opt(c, `${c === "none" ? "Other or not stated" : c} (${n})`, f.country))),
@@ -448,7 +517,7 @@ async function runsView() {
       // a quiet run looks broken unless it says why: it only looks for roles posted since the last run
       e.quiet && i === 0 ? h("div.console-row", { style: "gap:.75rem;align-items:center" },
         h("span.sub.grow", `Nothing new. Each run only looks for roles posted since the last one, here since ${clock(e.since)}, and nothing matching was posted in that time.`),
-        h("button.ghost", { onclick: async () => { const r = await send({ type: "runNow", days: 7 }); toast(r?.queued ? "A run is going. The 7-day search starts right after it." : "Searching the last 7 days. Roles appear as they're found."); state.tab = "roles"; render(); } }, icon("refresh", 12), "Search the last 7 days")) : "",
+        h("button.ghost", { onclick: async () => { const r = await send({ type: "runNow", days: 7 }); toast(r?.queued ? "A run is going. The 7-day search starts right after it." : "Searching the last 7 days. Roles appear as they're found."); state.tab = "roles"; await checkStatus(); render(); } }, icon("refresh", 12), "Search the last 7 days")) : "",
       ...e.rows.map((p) => h("div.console-row.sub", h("span.grow.trunc", `${SOURCE_LABEL[p.source]}${profiles.length > 1 ? ` · ${p.profileName}` : ""}`),
         h("span.muted" + (p.note.startsWith("skipped") ? ".warn" : ""), { style: "font-size:12px" }, p.note),
         h("span.mono", `${p.listings} seen`), h("span.mono", `${p.newJobs} new`), bad(p) ? h("span.chip.amber", `${bad(p)} problem${bad(p) > 1 ? "s" : ""}`) : h("span.chip.mint", "ok"))),
@@ -464,7 +533,7 @@ async function runsView() {
 
 async function stopRun() {
   if (!confirm("Stop this run? Roles found so far stay, and the next run picks up the rest.")) return;
-  await send({ type: "cancelRun" }); toast("Run stopped"); render();
+  await send({ type: "cancelRun" }); toast("Run stopped"); await checkStatus(); render();
 }
 
 function setMood(s, newCount) {
@@ -504,7 +573,8 @@ async function tour() {
   if (!listEl.list.length) { state.view = "Everything"; state.filters = savedView("Everything"); await render(); }
   if (!listEl.list.length) { toast("No roles to show yet. Try again once a run has found some."); return; }
   const key = (listEl.list.find((j) => j.status === "new") || listEl.list[0]).key;
-  const job = () => jobs.find((j) => j.key === key) || {};
+  const job = () => byKey.get(key) || {};
+  shown = Math.max(shown, listEl.list.findIndex((j) => j.key === key) + STEP);
   const row = () => [...document.querySelectorAll(".role")].find((r) => r.dataset.key === key) || null;
   const inRow = (sel) => () => row()?.querySelector(sel) || null;
   state.open.delete(key); renderList();
@@ -536,16 +606,15 @@ document.addEventListener("keydown", (e) => {
   if (!list.length) return;
   let i = list.findIndex((j) => j.key === state.focus);
   const j = list[i];
-  const move = (n) => { i = Math.max(0, Math.min(list.length - 1, (i < 0 ? -1 : i) + n)); state.focus = list[i].key; renderList(); document.querySelector(".role.focus")?.scrollIntoView({ block: "nearest" }); };
-  const shown = () => document.querySelector(".role.focus")?.scrollIntoView({ block: "nearest" });
+  const move = (n) => { i = Math.max(0, Math.min(list.length - 1, (i < 0 ? -1 : i) + n)); setFocus(list[i].key); };
   switch (e.key) {
     case "j": case "ArrowDown": e.preventDefault(); return move(1);
     case "k": case "ArrowUp": e.preventDefault(); return move(-1);
     case "Enter": if (j) { state.open.has(j.key) ? state.open.delete(j.key) : state.open.add(j.key); renderList(); } return;
     case "o": if (j) openRole(j); return;
-    case "s": if (j && canDecide(j)) { state.focus = (list.slice(i + 1).find(undecided) || j).key; decideOne(j, "shortlisted"); shown(); } return;
+    case "s": if (j && canDecide(j)) { const next = (list.slice(i + 1).find(undecided) || j).key; decideOne(j, "shortlisted"); setFocus(next); } return;
     case "a": if (j) decideOne(j, "applied"); return;
-    case "x": if (j && canDecide(j)) { state.focus = (list[i + 1] || list[i - 1])?.key; decideOne(j, "skip"); shown(); } return;
+    case "x": if (j && canDecide(j)) { const next = (list[i + 1] || list[i - 1])?.key; decideOne(j, "skip"); if (next) setFocus(next); } return;
     case "f": if (j && j.status === "applied") followedUp(j); return;
     case "w": if (j) toggleWatch(j); return;
     case "l": if (j) moreLikeThis(j); return;
@@ -634,7 +703,7 @@ async function visaView() {
 }
 function visaRow(r) {
   const [note, tone] = VISA_NOTE[r.group] || ["", ".faint"];
-  const save = async (e) => { e.target.disabled = true; await saveVisaRole(d, r, { settings: await getSettings(d), profiles }); await rescorePersonal(d); await load(); toast("Shortlisted. It's in Roles now."); render(); };
+  const save = async (e) => { e.target.disabled = true; await saveVisaRole(d, r, { settings: await getSettings(d), profiles }); await load(); toast("Shortlisted. It's in Roles now."); render(); learnSoon(0); };
   return h("div.role.visa-role", companyLogo(r.company), h("div", { style: "min-width:0" },
       h("div.row", h("a.t.trunc", { href: r.url, ...(r.job ? { "data-open": r.job.key } : {}), target: "_blank", rel: "noopener noreferrer", title: `Opens ${hostOf(r.url)}`, onclick: (e) => { if (r.job && !byBrowser(e)) { e.preventDefault(); openRole(r.job); } } }, r.title), r.match && vf.scope !== "mine" ? h("span.chip.mint", { title: "Matches your search keywords" }, "your search") : ""),
       h("div.sub.trunc", [r.company, r.location, postedAgo(r.posted)].filter(Boolean).join(" · ")),
@@ -643,36 +712,57 @@ function visaRow(r) {
     r.job && !undecided(r.job) ? h("span.chip.faint", { title: "Already in your roles" }, r.job.status) : h("button.ghost.pickit", { title: "Shortlist it, so it's in Roles too", onclick: r.job ? async () => { await decideOne(r.job, "shortlisted"); render(); } : save }, icon("mark", 13), "Shortlist"));
 }
 
+// the bar at the top, drawn on its own so a click on a tab shows at once
+const headEl = h("header.hdr.page.top", { style: "padding-top:1rem;padding-bottom:1rem" }), mainEl = h("main.page.col", { style: "gap:.75rem" });
+let headWas = "";
+function drawHead() {
+  const s = status, sig = [state.tab, !!s.active, s.active && s.queued, sheetUrl].join("|");
+  if (sig === headWas) return;
+  headWas = sig;
+  headEl.replaceChildren(
+    tada, h("span.wordmark", "tada"), h("span", { style: "width:.75rem" }),
+    seg([["roles", "Roles"], ["visa", "Visa roles"], ["insights", "Insights"], ["runs", "Runs"]], state.tab, (v) => { state.tab = v; state.review = null; render(); }),
+    h("div.grow"),
+    s.active ? h("span.row.sub", h("span.dot.on"), `Searching · ${s.queued} steps left`) : "",
+    s.active ? h("button.rec.stop", { onclick: stopRun }, h("span", { style: "width:8px;height:8px;border-radius:2px;background:currentColor" }), "Stop") : "",
+    sheetUrl ? h("a.ghost", { href: sheetUrl, target: "_blank", rel: "noopener noreferrer" }, icon("sheet"), "Sheet") : "",
+    s.active ? "" : h("button.rec", { onclick: async (e) => { e.currentTarget.disabled = true; const r = await send({ type: "runNow" }).finally(() => { headWas = ""; }); toast(r?.running ? "Already searching." : "Searching. New roles appear here as they're found."); await checkStatus(); render(); } }, icon("play", 12), "Run"),
+    themeButton(), h("a.icon-btn", { href: "settings.html", title: "Settings", "aria-label": "Settings" }, icon("gear")));
+}
+async function checkStatus() { status = await send({ type: "getStatus" }).catch(() => status); setMood(status, 0); drawHead(); return status; }
+let drawing = 0;
 async function render() {
-  const s = await send({ type: "getStatus" }).catch(() => ({}));
-  setMood(s, 0);
+  const mine = ++drawing;
+  drawHead();
+  if (!headEl.isConnected) app.replaceChildren(headEl, mainEl);
+  if (state.tab !== "roles") {
+    dock();
+    // Insights and Runs take a moment to work out: say so if it isn't instant, and drop the result if you've moved on
+    const wait = setTimeout(() => { if (mine === drawing && mainEl.dataset.tab !== state.tab) mainEl.replaceChildren(h("div.empty.sub", "Loading…")); }, 120);
+    let view;
+    try { view = state.tab === "visa" ? await visaView() : state.tab === "runs" ? await runsView() : await insightsView(); } finally { clearTimeout(wait); }
+    if (mine !== drawing) return;
+    mainEl.dataset.tab = state.tab;
+    mainEl.replaceChildren(...[view].flat());
+    return;
+  }
+  mainEl.dataset.tab = "roles";
   countEl = h("span.sub");
-  listEl = h("div.roles"); actEl = h("span.row"); reviewEl = h("section.console.rv-box"); state.order = null;
-  app.replaceChildren(
-    h("header.hdr.page.top", { style: "padding-top:1rem;padding-bottom:1rem" },
-      tada, h("span.wordmark", "tada"), h("span", { style: "width:.75rem" }),
-      seg([["roles", "Roles"], ["visa", "Visa roles"], ["insights", "Insights"], ["runs", "Runs"]], state.tab, (v) => { state.tab = v; state.review = null; render(); }),
-      h("div.grow"),
-      s.active ? h("span.row.sub", h("span.dot.on"), `Searching · ${s.queued} steps left`) : "",
-      s.active ? h("button.rec.stop", { onclick: stopRun }, h("span", { style: "width:8px;height:8px;border-radius:2px;background:currentColor" }), "Stop") : "",
-      sheetUrl ? h("a.ghost", { href: sheetUrl, target: "_blank", rel: "noopener noreferrer" }, icon("sheet"), "Sheet") : "",
-      s.active ? "" : h("button.rec", { onclick: async () => { const r = await send({ type: "runNow" }); toast(r?.running ? "Already searching." : "Searching. New roles appear here as they're found."); render(); } }, icon("play", 12), "Run"),
-      themeButton(), h("a.icon-btn", { href: "settings.html", title: "Settings", "aria-label": "Settings" }, icon("gear"))),
-    h("main.page.col", { style: "gap:.75rem" },
-      state.tab === "visa" ? await visaView() : state.tab === "runs" ? await runsView() : state.tab === "insights" ? await insightsView() : state.review ? [reviewEl] : [
+  listEl = h("div.roles"); actEl = h("span.row"); reviewEl = h("section.console.rv-box"); state.order = null; shown = STEP;
+  mainEl.replaceChildren(...[
+      state.review ? [reviewEl] : [
         onboarding(), queueCard(), mailCard(),
         hscroll(seg(SAVED_VIEWS.map((v) => [v.name, v.name]), state.view, (v) => { state.view = v; state.filters = savedView(v); render(); }, ".scroll")),
         filters(),
         h("div.row", countEl, h("div.grow"),
           actEl,
-          h("label.row.sub", "Sort", h("select.input.sm", { onchange: (e) => { state.sort = e.target.value; try { localStorage.setItem("jf.sort", state.sort); } catch {} renderList(); } },
+          h("label.row.sub", "Sort", h("select.input.sm", { onchange: (e) => { state.sort = e.target.value; try { localStorage.setItem("jf.sort", state.sort); } catch {} shown = STEP; state.order = null; renderList(); } },
             ...SORTS.filter(([k]) => k !== "fit" || resumeSkills.length).map(([k, t]) => h("option", { value: k, selected: state.sort === k }, t)))),
           h("button.ghost", { onclick: () => download("tada.csv", new Blob([toCsv(listEl.list)], { type: "text/csv" })) }, icon("down"), "CSV"),
           h("button.ghost", { onclick: () => { const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(exportRows(listEl.list)), "Results");
             download("tada.xlsx", new Blob([XLSX.write(wb, { type: "array", bookType: "xlsx" })])); } }, icon("down"), "Excel")),
-        h("section.console", listEl), keyHints()]),
-  );
-  if (state.tab === "roles") renderList(); else dock();
+        h("section.console", listEl), keyHints()]].flat().filter(Boolean));
+  renderList();
 }
 
 (async () => {
@@ -686,23 +776,30 @@ async function render() {
   fromHash();
   addEventListener("hashchange", async () => { if (fromHash()) { await load(); render(); } });
   await render();
+  checkStatus();
   watchOpens(openedElsewhere).catch((e) => console.warn("opens", e));
   if (wantsTour) tour();
-  // refresh while a run is going, when statuses change elsewhere (auto-applied, sheet sync), and when the day changes
-  const sig = () => [lastVisit, queue?.startedAt, queue?.status, queue?.pos, new Date().toDateString(), runs[0]?.id, runs[0]?.status, mailLog.filter((e) => e.pending).length, jobs.map((j) => j.status + j.score + (j.closedAt || "") + (j.offTarget || "")).join()].join("|");
-  let drawn = sig(), queueWas = `${queue?.pos}${queue?.status}`;
-  async function refresh(back) {
-    const count = jobs.length, s = await send({ type: "getStatus" }).catch(() => ({}));
-    const flipped = !!s.active !== wasRunning;
-    await visit(); await load();
-    setMood(s, jobs.length - count);
-    if (state.order && (back || Date.now() - state.heldAt > 60000)) state.order = null;
-    const now = sig(), changed = now !== drawn; drawn = now;
+  // refresh while a run is going, when something changed elsewhere (auto-applied, sheet sync), and when the day changes
+  const sig = () => JSON.stringify([lastVisit, queue?.startedAt, queue?.status, queue?.pos, new Date().toDateString(), runs[0]?.id, runs[0]?.status, mailLog.filter((e) => e.pending).length, settings]);
+  let drawn = sig(), queueWas = `${queue?.pos}${queue?.status}`, seenAt = Date.now(), busy = null;
+  const look = async (back) => {
+    const away = Date.now() - seenAt; seenAt = Date.now();
+    const count = jobs.length, was = wasRunning, now = news;
+    news = { jobs: new Set(), rest: false, all: false };
+    // after a long pause, read everything again rather than trust that every change was heard
+    if (now.all || (back && away > 10 * 60000)) await load();
+    else { if (now.rest) await loadRest(); if (now.jobs.size) await mergeJobs([...now.jobs]); }
+    if (back || !document.hidden) await visit();
+    const s = await checkStatus();
+    if (jobs.length > count) tada.mood("happy", 2400);
+    if (away > 30 * 60000) state.order = null;
+    const flipped = !!s.active !== was, print = sig(), changed = now.all || now.jobs.size > 0 || print !== drawn; drawn = print;
     // the visa list keeps its place unless a run started or ended
     const q = `${queue?.pos}${queue?.status}`, moved = q !== queueWas; queueWas = q;
-    if (flipped || (moved && state.tab === "roles") || (state.tab === "runs" && (s.active || changed))) render();
-    else if (state.tab !== "visa" && (changed || back)) { state.tab === "roles" ? renderList() : render(); }
-  }
+    if (flipped || (moved && state.tab === "roles") || (state.tab === "runs" && (s.active || changed))) await render();
+    else if (state.tab !== "visa" && changed) { state.tab === "roles" ? renderList() : await render(); }
+  };
+  refresh = (back) => (busy = (busy || Promise.resolve()).catch(() => {}).then(() => look(back)));
   setInterval(() => { if (!document.hidden && !document.activeElement?.matches("textarea,input,select")) refresh().catch((e) => console.warn("refresh", e)); }, 5000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(true).catch((e) => console.warn("refresh", e)); });
 })().catch((e) => app.replaceChildren(h("div.banner.err", { style: "margin:1rem" }, String(e.message || e))));

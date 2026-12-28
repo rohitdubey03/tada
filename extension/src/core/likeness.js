@@ -87,22 +87,32 @@ export function titleVariants(title) {
   return [...new Set([core, ...(fam || [])])].slice(0, 5);
 }
 
-const tset = (list) => new Set((list || []).map((t) => t.split(" ").map(stem).join(" ")));
+const stemmed = (t) => t.split(" ").map(stem).join(" ");
+// the parts of a fingerprint a comparison needs, worked out once: every role is compared with up to 40 picks
+const seen = new WeakMap();
+function parts(fp) {
+  let p = seen.get(fp);
+  if (!p) {
+    p = { skills: new Set(fp.skills || []), own: (fp.skills || []).filter((s) => !BROAD_SKILLS.has(s)), top: (fp.terms || []).slice(0, 20).map((t) => [t, stemmed(t)]), terms: new Set((fp.terms || []).map(stemmed)), title: new Set(coreTitle(fp.title).split(" ").filter(Boolean)) };
+    seen.set(fp, p);
+  }
+  return p;
+}
 // how alike two fingerprints are, 0..1, with the shared skills and phrases as evidence
 export function similarity(seed, job) {
-  const S = (seed.skills || []).filter((s) => !BROAD_SKILLS.has(s)), J = new Set(job.skills || []);
+  const one = parts(seed), two = parts(job), S = one.own, J = two.skills;
   const sharedSkills = S.filter((s) => J.has(s));
   const skill = S.length >= 2 ? sharedSkills.length / S.length : null;
-  const st = (seed.terms || []).slice(0, 20), jt = tset(job.terms);
+  const st = one.top, jt = two.terms;
   let wSum = 0, wHit = 0; const sharedTerms = [];
-  st.forEach((t, i) => { const w = 1 - i / 40; wSum += w; if (jt.has(t.split(" ").map(stem).join(" "))) { wHit += w; sharedTerms.push(t); } });
+  st.forEach(([t, key], i) => { const w = 1 - i / 40; wSum += w; if (jt.has(key)) { wHit += w; sharedTerms.push(t); } });
   const term = st.length >= 5 && (job.terms || []).length >= 5 ? wHit / wSum : null;
-  const a = new Set(coreTitle(seed.title).split(" ").filter(Boolean)), b = new Set(coreTitle(job.title).split(" ").filter(Boolean));
+  const a = one.title, b = two.title;
   const inter = [...a].filter((w) => b.has(w)).length, uni = new Set([...a, ...b]).size;
   const title = uni ? inter / uni : 0;
-  const parts = [[skill, 0.35], [term, 0.45], [title, 0.2]].filter(([v]) => v != null);
-  const wt = parts.reduce((s, [, w]) => s + w, 0);
-  const score = wt ? parts.reduce((s, [v, w]) => s + v * w, 0) / wt : 0;
+  const weighed = [[skill, 0.35], [term, 0.45], [title, 0.2]].filter(([v]) => v != null);
+  const wt = weighed.reduce((s, [, w]) => s + w, 0);
+  const score = wt ? weighed.reduce((s, [v, w]) => s + v * w, 0) / wt : 0;
   return { score: Math.round(score * 100) / 100, skills: sharedSkills, skillOf: S.length, terms: sharedTerms };
 }
 

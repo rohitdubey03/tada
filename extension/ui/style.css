@@ -300,3 +300,11 @@ select.pill.faint { color: rgb(var(--muted)); }
 .rv-btn.yes .kbd { background: rgb(var(--signal-ink) / .14); color: inherit; box-shadow: none; }
 .rv-btn svg { width: 16px; height: 16px; }
 @media (max-width: 760px) { .rv-cols { grid-template-columns: 1fr; } .rv-acts { grid-template-columns: 1fr 1fr; } .rv-btn .kbd { display: none; } }
+
+/* presses answer at once */
+button:active:not(:disabled) { transform: scale(.97); }
+.hs-btn:active:not(:disabled) { transform: none; }
+.more { height: 1px; }
+
+/* one row changing never makes the others work */
+.role { contain: layout style; }

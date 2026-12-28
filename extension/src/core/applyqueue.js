@@ -26,21 +26,27 @@ const appliedAt = (j) => (j.history || []).filter((h) => h.status === "applied")
 const sameDay = (a, b) => new Date(a).toDateString() === new Date(b).toDateString();
 export const appliedToday = (jobs, now) => jobs.filter((j) => { const at = appliedAt(j); return at && sameDay(at, now); }).length;
 
+// everything you applied to, by company
+function applications(jobs, applied) {
+  const by = new Map(), add = (company, hit) => { const c = normCompany(company); if (c) by.set(c, [...(by.get(c) || []), hit]); };
+  for (const j of jobs) { const at = appliedAt(j); if (at != null) add(j.company, { key: j.key, title: j.title, at }); }
+  for (const a of applied || []) add(a.company, { title: a.role, at: a.date || "" });
+  return by;
+}
 // your latest application to the same company, if it's recent enough to matter
-function before(job, jobs, applied, now) {
-  const c = normCompany(job.company), hits = [];
-  if (!c) return null;
-  for (const j of jobs) if (j.key !== job.key && normCompany(j.company) === c) { const at = appliedAt(j); if (at != null) hits.push({ title: j.title, at }); }
-  for (const a of applied || []) if (normCompany(a.company) === c) hits.push({ title: a.role, at: a.date || "" });
-  return hits.filter((h) => !h.at || now - Date.parse(h.at) < RECENT * DAY).sort((a, b) => b.at.localeCompare(a.at))[0] || null;
+function before(job, by, now) {
+  return (by.get(normCompany(job.company)) || []).filter((h) => h.key !== job.key || !h.key).filter((h) => !h.at || now - Date.parse(h.at) < RECENT * DAY).sort((a, b) => b.at.localeCompare(a.at))[0] || null;
 }
 const days = (n) => (n < 1 ? "today" : n === 1 ? "yesterday" : `${n} days ago`);
 
+// shortlisted, still open, and with a page to apply on
+export const isReady = (j) => j.status === "shortlisted" && !j.closedAt && applyVia(j) !== "none";
+
 export function prepare(jobs, applied, { now, limit = 15 } = {}) {
-  const today = appliedToday(jobs, now), left = limit > 0 ? Math.max(0, limit - today) : Infinity;
-  const rows = jobs.filter((j) => j.status === "shortlisted" && !j.closedAt && applyVia(j) !== "none")
+  const today = appliedToday(jobs, now), by = applications(jobs, applied), left = limit > 0 ? Math.max(0, limit - today) : Infinity;
+  const rows = jobs.filter(isReady)
     .map((job) => {
-      const via = applyVia(job), past = before(job, jobs, applied, now);
+      const via = applyVia(job), past = before(job, by, now);
       const note = via === "easy" ? "Easy Apply: apply on LinkedIn yourself, it doesn't allow tools to do it" : past ? `You applied to ${past.title} here${past.at ? ` ${days(Math.floor((now - Date.parse(past.at)) / DAY))}` : " before"}` : via === "site" ? "Other site: use “Fill this page” in the popup" : "";
       return { job, via, note, on: via !== "easy" && !past };
     })

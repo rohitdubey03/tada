@@ -167,7 +167,14 @@ const AFTER_COMMA = new RegExp(`,\\s*(?:${STATE_NAMES.join("|")})\\s*$`, "i");
 const ISO = { IND: "India", CRI: "Costa Rica", HRV: "Croatia", PHL: "Philippines", CAN: "Canada", MEX: "Mexico", GBR: "United Kingdom", DEU: "Germany", FRA: "France", ESP: "Spain", PRT: "Portugal", POL: "Poland", NLD: "Netherlands", IRL: "Ireland", ITA: "Italy", BRA: "Brazil", SGP: "Singapore", AUS: "Australia", ARE: "United Arab Emirates", ROU: "Romania" };
 const TWO = { ES: "Spain", FR: "France", DE: "Germany", IT: "Italy", NL: "Netherlands", PL: "Poland", PT: "Portugal", GB: "United Kingdom", IE: "Ireland", CH: "Switzerland", AT: "Austria", BE: "Belgium", SE: "Sweden" };
 // every country a location text names, by name, state, code or big city
+// many roles share a location, so answers are kept
+const known = new Map();
 export function countriesIn(text) {
+  const t = String(text || "");
+  if (!known.has(t)) { if (known.size > 5000) known.clear(); known.set(t, readCountries(t)); }
+  return [...known.get(t)];
+}
+function readCountries(text) {
   const out = new Set();
   for (const raw of String(text || "").split(/[;|•\n]/)) {
     const seg = plain(raw).trim();
@@ -195,7 +202,9 @@ export function countriesIn(text) {
 export const countryIn = (text) => countriesIn(text)[0] || null;
 // a role open in several countries: the one you asked for comes first
 export function mainCountry(text, wanted = []) {
-  const all = countriesIn(text), asked = new Set((wanted || []).map((w) => findCountry(w)?.name).filter(Boolean));
+  const all = countriesIn(text);
+  if (all.length < 2) return all[0] || null;
+  const asked = new Set((wanted || []).map((w) => findCountry(w)?.name).filter(Boolean));
   return all.find((c) => asked.has(c)) || all[0] || null;
 }
 const REGIONS = [...new Set(COUNTRIES.flatMap((c) => c.regions))];

@@ -35,7 +35,7 @@ export async function openDb(name = "jobfinder") {
   const putMany = async (s, vs) => { const tx = d.transaction(s, "readwrite"); vs.forEach((v) => tx.objectStore(s).put(v)); await done(tx); };
   const replace = async (s, vs) => { const tx = d.transaction(s, "readwrite"); const o = tx.objectStore(s); o.clear(); vs.forEach((v) => o.put(v)); await done(tx); };
 
-  return {
+  const api = {
     raw: d,
     getJob: (k) => get("jobs", k),
     putJob: (j) => put("jobs", j),
@@ -47,6 +47,14 @@ export async function openDb(name = "jobfinder") {
       await done(tx);
       return next || cur;
     },
+    // the same for several roles in one step
+    async updateJobs(keys, fn) {
+      const tx = d.transaction("jobs", "readwrite"), o = tx.objectStore("jobs");
+      await Promise.all(keys.map(async (k) => { const next = fn((await req(o.get(k))) ?? null); if (next) o.put(next); }));
+      await done(tx);
+    },
+    getJobs: (keys) => { const o = store("jobs"); return Promise.all(keys.map((k) => req(o.get(k)))); },
+    hasMeta: async (k) => (await req(store("meta").count(k))) > 0,
     async patchJobs(patches) {
       const tx = d.transaction("jobs", "readwrite"), o = tx.objectStore("jobs");
       for (const [key, p] of patches) { const cur = await req(o.get(key)); if (cur) o.put({ ...cur, ...p }); }
@@ -112,4 +120,25 @@ export async function openDb(name = "jobfinder") {
       for (const s of EXPORTABLE) await replace(s, data[s] || []);
     },
   };
+  return announcing(api);
+}
+
+// Tell tada's other pages what changed, so an open dashboard re-reads only that instead of everything every few seconds.
+const ROLES = { putJob: (j) => [j.key], putJobs: (js) => js.map((j) => j.key), updateJob: (k) => [k], updateJobs: (ks) => ks, patchJobs: (ps) => ps.map(([k]) => k), deleteJobs: (ks) => ks };
+const QUIET = /^(get|has|all|export|listings|take|queueCount|putListing|enqueue|complete|clear|setCheckpoint)/;
+let channel = null;
+const line = () => (channel ??= globalThis.chrome?.runtime?.id ? new BroadcastChannel("tada-db") : false);
+export function onDbChange(fn) { if (line()) channel.onmessage = (e) => fn(e.data); }
+function announcing(api) {
+  api.announce = (c) => { if (line()) channel.postMessage(c); };
+  for (const [name, fn] of Object.entries(api)) {
+    if (typeof fn !== "function" || name === "announce" || QUIET.test(name)) continue;
+    api[name] = async (...args) => {
+      const out = await fn(...args);
+      const keys = ROLES[name]?.(...args);
+      if (name === "importAll") api.announce({ all: true }); else if (!keys) api.announce({ rest: true }); else if (keys.length) api.announce({ jobs: keys });
+      return out;
+    };
+  }
+  return api;
 }

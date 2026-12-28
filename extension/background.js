@@ -303,11 +303,14 @@ async function pageRole(d, tab) {
   if (!tab?.id) return null;
   return (await tabJob(d, tab.id)) || (tab.url ? (await d.allJobs()).find((j) => samePage(tab.url, j.url)) || null : null);
 }
+// your picks change the points of other roles. One pass at a time; picks made meanwhile get one more pass.
+let learning = null, learnMore = false;
+const relearn = (d) => { if (learning) { learnMore = true; return learning; } learning = (async () => { do { learnMore = false; await rescorePersonal(d); } while (learnMore); })().finally(() => { learning = null; }); return learning; };
 async function decideRole(d, key, status) {
   if (!["shortlisted", "skip", "clicked"].includes(status)) return null;
   let changed = false;
   const job = await d.updateJob(key, (j) => { const n = decide(j, status); changed = !!n; return n; });
-  if (changed && status !== "clicked" && (await getSettings(d)).learnLikes !== false) rescorePersonal(d).catch((e) => console.warn("rescore", e));
+  if (changed && status !== "clicked" && (await getSettings(d)).learnLikes !== false) relearn(d).catch((e) => console.warn("rescore", e));
   return job;
 }
 const pageCard = (j) => j && { key: j.key, title: j.title, company: j.company, score: j.score, status: j.status };
@@ -505,6 +508,7 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
       case "appliedDetected": await onApplied(msg, _sender.tab?.id); return { ok: true };
       case "runNow": return await begin("manual", { onlyProfileId: msg.profileId, days: msg.days });
       case "cancelRun": await cancelRun(d); await chrome.alarms.clear("tick"); return { ok: true };
+      case "learn": await relearn(d); return { ok: true };
       case "getStatus": {
         const active = await d.getMeta("activeRun");
         return { active: active ? await d.getRun(active) : null, last: (await d.getRuns(1))[0] || null, queued: active ? await d.queueCount(active) : 0 };

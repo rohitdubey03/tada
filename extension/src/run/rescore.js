@@ -80,9 +80,10 @@ export async function rescorePersonal(db) {
     if (!profile) continue;
     if (!stats.has(profile.id)) stats.set(profile.id, historyStats(applied, profile));
     const next = applyPersonal(j, { stats: stats.get(profile.id), watchlist: settings.watchlist || [], profile, sponsors, home: settings.home, age: settings.visaAge, likes }, settings.weights);
-    // only what this works out, on the role as it is by then
-    out.push([j.key, { url: bestUrl(j, urls), score: next.score, breakdown: next.breakdown, visaCountry: next.visaCountry }]);
+    // only what this works out, on the role as it is by then, and only where something changed
+    const patch = { url: bestUrl(j, urls), score: next.score, breakdown: next.breakdown, visaCountry: next.visaCountry };
+    if (JSON.stringify(patch) !== JSON.stringify({ url: j.url, score: j.score, breakdown: j.breakdown, visaCountry: j.visaCountry })) out.push([j.key, patch]);
   }
-  await db.patchJobs(out);
+  if (out.length) await db.patchJobs(out);
   return out.length;
 }
